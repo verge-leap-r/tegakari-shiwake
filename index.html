@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- 外部への通信をブラウザの設定で止める（明細もプロフィールも、この端末の外へ出ない）。スクリプトはこのファイルに埋め込んだもの（ハッシュが一致するもの）だけを動かす -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-RBOY3N2Nzv8I/WxBwTW1qYEVTDevgSTAifx8na9FE00='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1bsnhIvE2SUu3cSow1R5Uu852hBNCA9YumLqV+oxEeQ='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light">
 <meta name="description" content="副業の内容を手がかりに、カード・銀行の明細を「事業候補・私用候補・要判断」に仕分け、本人が確定してCSVに書き出す整理ツール。データはこの端末の外へ送りません。">
@@ -323,6 +323,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 18px 20px 60px; }
 .checks li span { font-size: 13px; color: var(--ink-2); }
 .ex-box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; box-shadow: var(--sh); position: sticky; top: 14px; }
 .ex-box .btn.big { width: 100%; }
+#export-notice .toast { margin-top: 8px; overflow-wrap: anywhere; box-shadow: none; }
 .ex-swaps { margin-top: 14px; border-top: 1px solid var(--line-2); padding-top: 10px; overflow-wrap: anywhere; }
 .ex-swaps h2, .swap-preview h3 { margin: 0; font-size: 16px; }
 .ex-swaps p { margin: 6px 0; font-size: 14px; }
@@ -437,6 +438,9 @@ dialog.dlg::backdrop { background: rgba(20, 22, 26, .45); }
 .rv-nav .grow { flex: 1; }
 .btn > .key { margin-left: -6px; }   /* 「あとで（↓）」のように、ボタンの文字とキーの案内を続けて見せる */
 .rv-opts { display: grid; gap: 8px; margin-top: 10px; font-size: 13.5px; }
+.rv-opts #rv-same summary { cursor: pointer; }
+.rv-opts #rv-same p { margin: 6px 0; }
+.rv-opts #rv-same label { padding: 6px 0; overflow-wrap: anywhere; }
 .rv-opts label.same { display: flex; gap: 8px; align-items: flex-start; }
 .rv-opts label.same input { width: 18px; height: 18px; margin-top: 3px; flex: none; }
 .rv-opts .memo { display: grid; gap: 4px; }
@@ -505,8 +509,22 @@ dialog.dlg::backdrop { background: rgba(20, 22, 26, .45); }
 .rule-row .rs { font-size: 12.5px; color: var(--ink-2); }
 
 .toast-zone { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 50; display: grid; gap: 8px; width: min(560px, calc(100vw - 24px)); pointer-events: none; }
-.toast { background: var(--ink); color: #fff; border-radius: 12px; padding: 10px 14px; font-size: 14px; box-shadow: var(--sh-lg); pointer-events: auto; animation: tin .2s ease-out; }
-@keyframes tin { from { transform: translateY(8px); opacity: 0; } to { transform: none; opacity: 1; } }
+.toast { background: var(--ink); color: #fff; border-radius: 12px; padding: 10px 14px; font-size: 14px; box-shadow: var(--sh-lg); pointer-events: auto; }
+/* The export notice keeps its measured box throughout its 4.2 second lifetime. */
+.review-receipt { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; font-size: 13px; color: var(--ink-2); }
+.review-receipt svg { width: 16px; height: 16px; flex: none; }
+.btn:enabled:active { filter: brightness(.94); }
+@media (prefers-reduced-motion: no-preference) {
+  .btn:enabled { transition: transform 80ms ease-out; }
+  .btn:enabled:active { transform: translateY(1px); }
+  .decision-check svg path { stroke-dasharray: 24; animation: decision-ink 180ms ease-out; }
+  .toast { animation: notice-in 140ms ease-out, notice-out 160ms ease-in 4040ms forwards; }
+  .read-failed { animation: input-error 180ms ease-out; }
+}
+@keyframes decision-ink { from { stroke-dashoffset: 24; } to { stroke-dashoffset: 0; } }
+@keyframes notice-in { from { opacity: .65; } to { opacity: 1; } }
+@keyframes notice-out { from { opacity: 1; } to { opacity: 0; } }
+@keyframes input-error { 25% { transform: translateX(-2px); } 65% { transform: translateX(2px); } }
 
 footer.ft { max-width: 1240px; margin: 0 auto; padding: 18px 20px 40px; color: var(--muted); font-size: 12.5px; display: flex; flex-wrap: wrap; gap: 6px 16px; border-top: 1px solid var(--line); }
 
@@ -2260,6 +2278,26 @@ TG.matchProfileMaterial = function (pp, text) {
 };
 
 /* プロフィール → 手がかりの一覧と、明細の種類ごとのつながり */
+/* 「使うもの」の列挙から、摘要と照合できる名詞と明記された別名だけを拾う。
+ * 品名一致による候補の決定には使わない。否定が掛かる列挙は文ごと除く。 */
+TG.toolNames = function (tools) {
+  var names = new Set();
+  String(tools || '').split(/[。\r\n；;]/).forEach(function (sentence) {
+    var text = TG.readable(sentence);
+    if (TG.NEGATION.test(text) || TG.PERSONAL_MATERIAL_USE.test(text) || /検討|候補|予定|未使用/.test(text)) return;
+    TG.splitTop(text, '、,・/').forEach(function (part) {
+      var entry = /^([^()]+?)(?:\(([^()]+)\))?$/.exec(part);
+      if (!entry) return;
+      var noun = entry[1].trim().split('用の').pop();
+      [noun, entry[2]].filter(Boolean).forEach(function (word) {
+        word = word.trim();
+        if (/^[\p{L}\p{N}ー-]{2,24}$/u.test(word) && !/^\d+$|^(?:機材|道具|部品|用品|材料|その他|仕事|業務|購入)$/.test(word)) names.add(word);
+      });
+    });
+  });
+  return names;
+};
+
 TG.parseProfile = function (profile, answers) {
   TG.compileDict();
   profile = profile || {}; answers = answers || {};
@@ -2343,7 +2381,7 @@ TG.parseProfile = function (profile, answers) {
   var receive = pick(['receive']) || (payers[0] ? { quote: payers[0].quote, fieldName: payers[0].fieldName } : null) || pick(['app_store', 'platform']);
   var empty = !['job', 'tools', 'places', 'other'].some(function (f) { return String(profile[f] || '').trim(); });
   var materials = TG.materialSignals(profile);
-  return { sigs: sigs.concat(materials), materials: materials, byType: byType, payers: payerForms, activities: activities, receive: receive, empty: empty };
+  return { sigs: sigs.concat(materials), materials: materials, toolNames: TG.toolNames(profile.tools), byType: byType, payers: payerForms, activities: activities, receive: receive, empty: empty };
 };
 
 /* 明細の種類に対する、プロフィールのつながり（直接 > 否定 > 関係しうる > なし） */
@@ -2842,6 +2880,13 @@ TG.decideTable = function (row, r, pp, desc) {
   var t = r.type;
   if (!t) {
     TG.set(r, 'ask', 'unknown', '今回の利用目的を確認', '摘要「' + TG.reasonExcerpt(desc) + '」からは、仕事用か私用かを特定できません。利用日の予約や領収書を手がかりにしてください。');
+    var words = TG.readable(desc).split(/[^\p{L}\p{N}ー-]+/u);
+    var match = row.dir === 'out' && !TG.PERSONAL_MATERIAL_USE.test(desc) && words.find(function (word) { return pp.toolNames.has(word); });
+    if (match) {
+      var clue = '摘要の「' + TG.reasonExcerpt(match) + '」は、プロフィールの「使うもの」にもあります';
+      r.pro.push(clue);
+      r.long = clue + '。今回の用途は名称だけでは決まりません。利用日の予約や領収書と照らして選んでください。';
+    }
     return true;
   }
   var L = TG.linkOf(pp, t.id), lbl = r.lbl || t.label, n = t.nature, s = L.sig;
@@ -3428,11 +3473,12 @@ TG.sameShopRows = function (i, forRecall) {
   if (r.transport || (!forRecall && (r.needsPurchaseDetails || r.rule === 'purpose-conflict')) || !r.tokens || !r.tokens.length) return out;
   var row = D.rows[i];
   var notes = JSON.stringify(TG.purchaseNotes(row).map(TG.norm));
+  var description = TG.norm(row.raw.desc);
   var t = r.base ? r.base.id : (r.type ? r.type.id : '');
   D.rows.forEach(function (row, j) {
     if (j === i || D.res[j].transport || (!forRecall && D.res[j].needsPurchaseDetails)) return;
     var rj = D.res[j], tj = rj.base ? rj.base.id : (rj.type ? rj.type.id : '');
-    if (!forRecall && (r.cat !== rj.cat || rj.rule === 'purpose-conflict' || row.dir !== D.rows[i].dir || notes !== JSON.stringify(TG.purchaseNotes(D.rows[j]).map(TG.norm)))) return;
+    if (!forRecall && (tj !== t || !description || TG.norm(row.raw.desc) !== description || row.currency !== D.rows[i].currency || r.cat !== rj.cat || rj.rule === 'purpose-conflict' || row.dir !== D.rows[i].dir || notes !== JSON.stringify(TG.purchaseNotes(D.rows[j]).map(TG.norm)))) return;
     if (TG.sameShop(rj.tokens, r.tokens, tj === t)) out.push(j);
   });
   return out;
@@ -3510,7 +3556,7 @@ TG.SAMPLE = {
     return '<p class="source-note"><b>元明細の補足</b> ' + esc(notes) + '</p>';
   }
   function toast(msg,inline) {
-    var z = (inline && $('.bd-file')) || $('#toasts'); if (!z) return;
+    var z = (inline && $('.bd-file')) || $('#export-notice') || $('#toasts'); if (!z) return;
     /* 前の知らせは置き換える（続けて操作したときに積み重ならないように） */
     $$('.toast', z).forEach(function (x) { x.remove(); });
     var t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; z.appendChild(t);
@@ -3557,6 +3603,7 @@ TG.SAMPLE = {
     renderFooter(); TG.storageNotice && TG.storageNotice();
   }
   function go(view, focusTop, fromHistory) {
+    if (view !== S.view) $$('#toasts .toast').forEach(function (notice) { notice.remove(); });
     if (!fromHistory && view!==S.view) {try {history.pushState({tegakari:view},'');}catch(e){}}
     if (S.ds && S.view === 'profile' && (view === 'export' || view === 'statement')) { TG.recompute(); D = TG.D; }
     S.view = view; save(); render();
@@ -3670,14 +3717,16 @@ TG.SAMPLE = {
   }
   function cluePanel() {
     var pp = D.pp;
-    if (!pp.sigs.length) return '<p class="clue-empty">まだありません。プロフィールを書くと、ここに出ます（例：「ノートPC」→ パソコン）。</p>';
+    var names = Array.from(pp.toolNames);
+    var matchNote = names.length ? '<div class="clue-group"><h3>摘要と照合する「使うもの」の言葉</h3><p>' + names.map(esc).join('、') + '</p><p class="sub">種類が分からない支払いでは、摘要と一致した語を確認画面に示します。今回の用途は、記録を見て選べます。</p></div>' : '';
+    if (!pp.sigs.length) return matchNote || '<p class="clue-empty">まだありません。プロフィールを書くと、ここに出ます（例：「ノートPC」→ パソコン）。</p>';
     return TG.SIGNAL_GROUPS.map(function (g) {
       var items = pp.sigs.filter(function (s) { return s.group === g.id; });
       if (!items.length) return '';
       return '<div class="clue-group"><h3>' + g.label + '</h3><ul class="clue-list">' + items.map(function (s) {
         return '<li class="' + (s.neg ? 'neg' : '') + '" title="' + esc(s.quote) + '"><span class="cl">' + esc(s.label) + '</span><span class="cq">' + (s.neg ? '仕事では使わない：' : '') + (s.via === 'answer' ? '追加の質問の答え（' + esc(s.quote) + '）' : esc(s.fieldName) + '「' + esc(s.short || s.quote) + '」') + '</span></li>';
       }).join('') + '</ul></div>';
-    }).join('') + '<p class="sub" style="margin:10px 0 0">手がかり ' + pp.sigs.length + '件</p>';
+    }).join('') + '<p class="sub" style="margin:10px 0 0">手がかり ' + pp.sigs.length + '件</p>' + matchNote;
   }
   function onProfileInput(ta) {
     var f = ta.getAttribute('data-field');
@@ -3715,7 +3764,11 @@ TG.SAMPLE = {
     TG.lastError = text; TG.lastErrorGuide = !!guide;
     if (S.view !== 'statement') S.view = 'statement';
     render();
-    var e = $('#view .err'); if (e) e.scrollIntoView({ block: 'center' });
+    var e = $('#view .err');
+    if (e) {
+      e.classList.add('read-failed');
+      e.scrollIntoView({ block: 'center' });
+    }
   }
   var fileRequest = 0;
   var lastExportCsv = null;
@@ -4163,7 +4216,7 @@ TG.SAMPLE = {
     }
     var key = R.queue[R.pos], i = D.byKey[key], row = D.rows[i], r = D.res[i], d = S.dec[key];
     var title = R.mode === 'queue' ? '要判断の確認 <span class="num">' + (R.pos + 1) + ' / ' + R.queue.length + '</span>' : '明細の確認';
-    var sourceLine = R.grouped === 'all-records' ? '元明細の' + row.line + '行目' : duplicateSourceLine(row, r);
+    var sourceLine = '元明細の' + row.line + '行目';
     if (R.grouped === 'one-held') title = '乗車の照合';
     if (sourceLine) title += ' <small>' + sourceLine + '</small>';
     var meter = R.mode === 'queue' ? '<span class="rv-meter" aria-hidden="true">' + R.queue.map(function (k, p) { return '<i class="' + (p === R.pos ? 'c' : (S.dec[k] ? 'd' : '')) + '"></i>'; }).join('') + '</span>' : catChip(r.cat);
@@ -4177,7 +4230,7 @@ TG.SAMPLE = {
     var recall = [];
     /* 同じ店の明細が「定期的な支払い」の行だけなら、1行にまとめる（同じ明細を2回書かない） */
     var recurringOnly = allSame.length > 0 && (r.recurring || []).length > 0 && allSame.every(function (j) { return r.recurring.indexOf(j) >= 0; });
-    if (allSame.length) recall.push((recurringOnly ? '定期的な支払い（同じ店・同じ金額）：' : '同じ店の明細：') + allSame.slice(0, 4).map(function (j) { var rw = D.rows[j], dj = S.dec[rw.key]; return dateLbl(rw) + ' ' + amountWithUnit(rw) + '（' + (dj ? TG.CAT[dj.final].final + 'で確定' : TG.CAT[D.res[j].cat].label) + '）'; }).join('、') + (allSame.length > 4 ? ' ほか' + (allSame.length - 4) + '件' : ''));
+    if (allSame.length) recall.push((recurringOnly ? '定期的な支払い（同じ店・同じ金額）：' : '摘要に共通する言葉がある明細：') + allSame.slice(0, 4).map(function (j) { var rw = D.rows[j], dj = S.dec[rw.key]; return dateLbl(rw) + ' ' + amountWithUnit(rw) + '（' + (dj ? TG.CAT[dj.final].final + 'で確定' : TG.CAT[D.res[j].cat].label) + '）'; }).join('、') + (allSame.length > 4 ? ' ほか' + (allSame.length - 4) + '件' : ''));
     r.notes.forEach(function (n) { if (n.kind !== 'format' && !(recurringOnly && n.kind === 'recurring')) recall.push(n.text); });
     if (r.refOf !== undefined) { var o = D.rows[r.refOf], od = S.dec[o.key]; recall.push('返金の元：' + dateLbl(o) + '「' + o.raw.desc + '」' + amountWithUnit(o) + '（' + (od ? TG.CAT[od.final].final + 'で確定' : '未確認') + '）'); }
     var fmtNote = r.notes.filter(function (n) { return n.kind === 'format'; }).map(function (n) { return n.text; });
@@ -4210,7 +4263,13 @@ TG.SAMPLE = {
       (recall.length ? '<div class="rv-sec"><h3>関連する明細</h3><ul>' + recall.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>' : '') + '</details>' +
       /* 本文の最後は、確定の前に書ける記入（購入品・メモ・同じ店への適用）。質問と事業・私用のボタンは下の固定欄に置く */
       '<div class="rv-q">' + (item ? itemField(key) : '') + (targeted ? memoField : '') +
-      '<div class="rv-opts">' + (offerHold ? '<button type="button" class="btn sm" data-act="rv-skip">記録を見てあとで決める</button>' : '') + (same.length ? '<label class="same"><input type="checkbox" id="rv-same"><span>同じ店のほかの未確認 ' + same.length + '件（' + same.slice(0, 3).map(function (j) { return dateLbl(D.rows[j]) + ' ' + amt(D.rows[j]) + '円'; }).join('、') + (same.length > 3 ? ' など' : '') + '）にも、同じ区分を付ける</span></label>' : '') +
+      '<div class="rv-opts">' + (offerHold ? '<button type="button" class="btn sm" data-act="rv-skip">記録を見てあとで決める</button>' : '') + (same.length ? '<details id="rv-same"><summary>同じ摘要の明細も選ぶ（未確認 ' + same.length + '件）</summary>' +
+        '<p>今回と用途が同じ行だけ選んでください。選んだ行にも下の区分を付けます。メモは今の行だけに残ります。</p>' +
+        same.map(function (j) {
+          var other = D.rows[j];
+          return '<label class="same"><input type="checkbox" value="' + esc(other.key) + '"><span>元明細' + other.line + '行目　' +
+            esc(other.raw.desc) + '　' + dateFull(other) + '　' + amountWithUnit(other) + '</span></label>';
+        }).join('') + '</details>' : '') +
       (targeted ? '' : memoField) +
       (row.dir === 'out' ? '<p class="hint rv-mixed">仕事と私用の両方に使った支払いは、その内容もメモに書けます。</p>' : '') +
       (d ? '<p class="hint">現在は「' + decisionLabel(d) + '」で確定しています。' + (item ? '記入やメモを変えたときは、' : 'メモを変えたときは、') + '事業・私用のボタンで保存します。</p>' : '') +
@@ -4231,6 +4290,20 @@ TG.SAMPLE = {
     $('.dlg-b', inner).scrollTop = 0;
     $('.rv-desc', inner).focus({ preventScroll: true });
   }
+  function showDecision(key, message) {
+    var active = $('#dlg-review[open] .dlg-b') || $('#dlg-bulk[open] .dlg-b');
+    var badge = $('.card[data-key="' + key + '"] .final');
+    if (!active && badge && badge.getClientRects().length) {
+      badge.classList.add('decision-check');
+      return;
+    }
+    var region = active || $('#export-notice') || $('.bd-file');
+    if (!region) return;
+    var receipt = document.createElement('p');
+    receipt.className = 'review-receipt decision-check';
+    receipt.innerHTML = IC.check + esc(message);
+    region.prepend(receipt);
+  }
   function reviewDecide(final) {
     var R = TG.RV; if (!R) return;
     var key = R.queue[R.pos], i = D.byKey[key];
@@ -4238,19 +4311,30 @@ TG.SAMPLE = {
     var memoEl = $('#rv-memo'), sameEl = $('#rv-same'), itemEl = $('#rv-purchase-item');
     var memo = memoEl ? memoEl.value.trim() : '';
     var keys = [key];
-    if (!D.res[i].needsPurchaseDetails && sameEl && sameEl.checked) TG.sameShopRows(i).forEach(function (j) {
-      var k = D.rows[j].key;
-      if (!S.dec[k] && !D.res[j].needsPurchaseDetails) keys.push(k);
-    });
+    if (sameEl) {
+      var selected = new Set($$('input:checked', sameEl).map(function (input) { return input.value; }));
+      if (selected.size) TG.sameShopRows(i).forEach(function (j) {
+        var k = D.rows[j].key;
+        if (selected.has(k) && !S.dec[k]) keys.push(k);
+      });
+    }
     saveDraft();
     var prev = keys.map(function (k) { return { key: k, held: heldTransit(k) ? S.ds.transitHeld[k] : null, d: S.dec[k] ? JSON.parse(JSON.stringify(S.dec[k])) : null, draft: S.purchaseDetails[k] ? JSON.parse(JSON.stringify(S.purchaseDetails[k])) : null }; });
     if (!TG.decideRow(key, final, memo, R.mode === 'queue' ? 'review' : 'card', itemEl ? itemEl.value : undefined)) { say('入力内容を確認してください'); return; }
-    keys.slice(1).forEach(function (k) { TG.decideRow(k, final, '', 'same-shop'); });
+    keys.slice(1).forEach(function (k) { TG.decideRow(k, final, null, 'same-shop'); });
     R.undo.push({ pos: R.pos, prev: prev });
     retally(); save(true);
-    say(TG.CAT[final].final + 'で確定しました' + (keys.length > 1 ? '（同じ店の' + (keys.length - 1) + '件も）' : ''));
-    if (R.mode === 'queue') { R.pos = nextOpen(R.pos + 1); drawReview(); }
-    else { var dlg = $('#dlg-review'); if (dlg) dlg.close(); }
+    var message = '元明細' + D.rows[i].line + '行目を' + TG.CAT[final].final + 'で確定しました' +
+      (keys.length > 1 ? '（選択したほかの' + (keys.length - 1) + '件も）' : '');
+    say(message);
+    if (R.mode === 'queue') {
+      R.pos = nextOpen(R.pos + 1); drawReview();
+      if ($('#dlg-review[open]')) showDecision(key, message);
+    } else {
+      var dlg = $('#dlg-review');
+      dlg.addEventListener('close', function () { showDecision(key, message); }, { once: true });
+      dlg.close();
+    }
   }
   function reviewUndo() {
     var R = TG.RV; if (!R || !R.undo.length) return;
@@ -4511,6 +4595,14 @@ TG.SAMPLE = {
           if(map!=null && (typeof map!=='object'||Array.isArray(map)||Object.keys(map).some(function(k){return !/^r[1-9][0-9]*$/.test(k); }))) throw new Error('元行の記録を読み取れません。');
         });
         if(staged.exported && (!Number.isFinite(staged.exported.at) || typeof staged.exported.name!=='string' || staged.exported.rows && (typeof staged.exported.rows!=='object' || Array.isArray(staged.exported.rows) || !Object.values(staged.exported.rows).every(function(cells){return Array.isArray(cells) && cells.length===6 && cells.every(function(v){return typeof v==='string';});})))) throw new Error('CSVの出力記録を確認してください。');
+        if (staged.exported && staged.exported.beforeCorrection) {
+          var snapshot = staged.exported.beforeCorrection, savedRows = staged.exported.rows;
+          if (!savedRows || typeof snapshot !== 'object' || Array.isArray(snapshot) || !Object.entries(snapshot).every(function (entry) {
+            var key = entry[0], cells = entry[1];
+            return /^r[1-9]\d*$/.test(key) && (cells === null ? Object.hasOwn(savedRows, key) :
+              Array.isArray(cells) && cells.length === 6 && cells.every(function (v) { return typeof v === 'string'; }));
+          })) throw new Error('訂正前の記録を確認してください。');
+        }
         TG.migrate(staged);
         if(staged.ds) {
           var inspected=TG.readText(staged.ds.text,staged.ds.name,staged.ds.encoding,staged.ds.opts,staged.ds.source);
@@ -4763,15 +4855,45 @@ TG.SAMPLE = {
     var base = TG.outName(S.ds.name), n = exportRevision();
     return n ? base.replace(/\.csv$/, '_訂正' + n + '.csv') : base;
   }
+  // CSVに保存した6列を比較する。消えた行と追加された行も、元行キーで識別する。
+  function exportDifferences(previous, current) {
+    var changes = {};
+    Object.keys(previous).forEach(function (key) {
+      if (JSON.stringify(previous[key]) !== JSON.stringify(current[key])) changes[key] = previous[key];
+    });
+    Object.keys(current).forEach(function (key) {
+      if (!Object.hasOwn(previous, key)) changes[key] = null;
+    });
+    return changes;
+  }
+  function correctionDetails(changes, records) {
+    return Object.keys(changes).map(function (key) {
+      var old = changes[key], next = records[key];
+      var value = function (cells, label, cls) {
+        return '<p class="' + cls + '"><b>' + label + '</b>　' + (cells ? esc(cells[4]) + '<br>' + esc(cells[5]) : 'この行は出力に含まれていません') + '</p>';
+      };
+      return '<div class="export-change"><p>元明細' + esc(key.slice(1)) + '行目　' + esc((next || old)[1]) + '　' +
+        esc(old ? old[4] : '追加') + ' → ' + esc(next ? next[4] : '出力から除外') + '</p>' +
+        '<details><summary>理由・メモの変更を見る</summary>' + value(old, '訂正前', 'change-old') +
+        value(next, '訂正後', 'change-new') + '</details></div>';
+    }).join('');
+  }
   function viewExport() {
     var t = D.tally, left = t.all - t.done;
     var csv = TG.buildCsv(D.rows, D.res, S.dec, { bom: S.bom });
     var currentOutput = TG.parseCSV(csv.replace(/^\uFEFF/, ''), ',').slice(1);
-    var changedRows = [], removedKeys = [];
-    if (S.exported && S.exported.rows) {
-      D.rows.forEach(function(row,i){var old=S.exported.rows[row.key]; if(JSON.stringify(old)!==JSON.stringify(currentOutput[i])) changedRows.push({row:row,old:old,current:currentOutput[i]});});
-      removedKeys=Object.keys(S.exported.rows).filter(function(key){return D.byKey[key]===undefined;});
-      S.exported.needsReexport = changedRows.length>0 || removedKeys.length>0;
+    var records = {};
+    D.rows.forEach(function (row, i) { records[row.key] = currentOutput[i]; });
+    var changes = S.exported && S.exported.rows ? exportDifferences(S.exported.rows, records) : {};
+    var count = Object.keys(changes).length;
+    if (S.exported && S.exported.rows) S.exported.needsReexport = count > 0;
+    var history = '';
+    if (count) {
+      history = '<section class="card-box" id="pending-changes"><h2>前回の出力から変わった ' + count +
+        '件</h2>' + correctionDetails(changes, records) + '</section>';
+    } else if (S.exported && S.exported.beforeCorrection && S.exported.rows) {
+      history = '<details class="card-box" id="saved-changes"><summary>最後に保存した訂正の前後を見る（' +
+        Object.keys(S.exported.beforeCorrection).length + '件）</summary>' + correctionDetails(S.exported.beforeCorrection, S.exported.rows) + '</details>';
     }
     var v = left ? null : TG.verifyCsv(csv, D.rows, D.res, S.dec);
     TG.lastVerify = v;
@@ -4803,6 +4925,7 @@ TG.SAMPLE = {
       '<label class="ex-opt"><input type="checkbox" id="ex-bom"' + (S.bom ? ' checked' : '') + '><span>Excel で開いても文字化けしない形にする（BOM付きUTF-8）。ほかのアプリで読むときは外せます。</span></label>' +
       (pending ? '<p class="ex-pending" role="status">訂正済み・再出力待ち<br>先に保存したCSVは訂正前の内容です。</p>' : '') +
       '<button type="button" class="btn primary big" data-act="download"' + (ready ? '' : ' disabled') + '>' + IC.dl + (pending ? '訂正版CSVを保存' : 'CSVを保存する') + '</button>' +
+      '<div id="export-notice" role="status"></div>' +
       '<p class="hint ex-where">保存先は、ふつう「ダウンロード」フォルダです（iPhone・iPadは「ファイル」アプリの「ダウンロード」）。見つからないときは、ブラウザのメニューの「ダウンロード」を開いてください。</p>' +
       (lastTransitReview && lastTransitReview.dataset === S.ds.id && S.dec[lastTransitReview.key] ? '<button type="button" class="btn link" data-act="open" data-key="' + lastTransitReview.key + '">最後に確認した明細を見直す（元明細の' + D.rows[D.byKey[lastTransitReview.key]].line + '行目）</button>' : '') +
       (left ? '<p class="hint" style="font-size:13px;margin:8px 0 0">あと ' + left + '件を確定すると書き出せます。<button type="button" class="btn link" data-go="board">未確認の明細を見る</button></p>' : '') +
@@ -4813,12 +4936,12 @@ TG.SAMPLE = {
       '<div class="ex-keep"><h2>次の明細や、別のパソコンで続けるとき</h2><p>作業の続き（今の明細の確定・メモ）は、このブラウザにだけ保存されています。プロフィール・追加の質問の答え・覚えた店は、引き継ぎファイルに保存しておくと、来年の明細や別のパソコンでも使えます。</p>' +
       '<button type="button" class="btn sm" data-act="backup-save">' + IC.dl + 'プロフィールと覚えた店を保存</button> <button class="btn sm" data-act="work-save">今の明細・メモを含む作業ファイルを保存</button></div>' +
       '<p class="lane-d" style="margin:12px 0 0">' + esc(TG.DISCLAIMER) + '</p></aside>' +
-      '<div class="ex-preview">' + (removedKeys.length ? '<p>前回の出力から外れた元行：'+removedKeys.map(function(key){return esc(key.slice(1));}).join('、')+'</p>' : '') + (changedRows.length ? '<section class="card-box"><h2>前回の出力から変わった '+changedRows.length+'件</h2>'+changedRows.map(function(x){return '<p>元明細'+x.row.line+'行目　'+esc(x.row.raw.desc)+'　'+esc(x.old ? x.old[4] : '追加')+' → '+esc(x.current[4])+'</p><details><summary>理由・メモの変更を見る</summary><p>'+esc(x.old && x.old[5] || '')+'</p><p>'+esc(x.current[5])+'</p></details>';}).join('')+'</section>' : '') + checks + '<h2 style="font-size:15px;margin:16px 0 6px">書き出す内容（先頭12行）</h2>' + pv + '</div></div></section>';
+      '<div class="ex-preview"><p class="hint">元明細の行番号は、元ファイルの前置き・見出し・空行も含めて数えます。</p>' + history + checks + '<h2 style="font-size:15px;margin:16px 0 6px">書き出す内容（先頭12行）</h2>' + pv + '</div></div></section>';
   }
   function download() {
     var csv = TG.buildCsv(D.rows, D.res, S.dec, { bom: S.bom });
     var v = TG.verifyCsv(csv, D.rows, D.res, S.dec);
-    if (!v.ok) { toast('照合で問題が見つかったため、書き出しを止めました：' + v.problems[0]); render(); return; }
+    if (!v.ok) { render(); toast('照合で問題が見つかったため、書き出しを止めました：' + v.problems[0]); return; }
     var name = exportFilename(), revision = exportRevision();
     var blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     if (window.navigator && window.navigator.msSaveOrOpenBlob) { window.navigator.msSaveOrOpenBlob(blob, name); }
@@ -4828,7 +4951,13 @@ TG.SAMPLE = {
       setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
     }
     var records = {}; TG.parseCSV(csv.replace(/^\uFEFF/,''),',').slice(1).forEach(function(cells,i){records[D.rows[i].key]=cells;});
+    var previous = S.exported, beforeCorrection = previous && previous.beforeCorrection;
+    if (previous && previous.rows) {
+      var changes = exportDifferences(previous.rows, records);
+      if (Object.keys(changes).length) beforeCorrection = changes;
+    }
     var record = S.exported = { received:false, at: Date.now(), name: name, revision: revision, rows: records };
+    if (beforeCorrection) record.beforeCorrection = beforeCorrection;
     lastExportCsv = csv.replace(/^\uFEFF/, '');
     save(true); render();
     csvDigest(lastExportCsv).then(function (digest) {
