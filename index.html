@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- 外部への通信をブラウザの設定で止める（明細もプロフィールも、この端末の外へ出ない）。スクリプトはこのファイルに埋め込んだもの（ハッシュが一致するもの）だけを動かす -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-nyFWotkbIQrLk+zY0ZQbdaLepWrQRyO047nDiXU+y/U='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-pc0lsLsGBGQFiKfOsym+4htDK8ct3Y/7hlGi9HrZVLs='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light">
 <meta name="description" content="副業の内容を手がかりに、カード・銀行の明細を「事業候補・私用候補・要判断」に仕分け、本人が確定してCSVに書き出す整理ツール。データはこの端末の外へ送りません。">
@@ -962,8 +962,10 @@ TG.GENERIC_TOKENS = ['スーパー', 'ネットスーパー', 'コワーキン�
 /* 店名の漢字の語尾 → カナ（「さくら屋」と「ｻｸﾗ」、「みどり堂」と「ﾐﾄﾞﾘﾄﾞｳ」を同じ店として照らすため） */
 TG.SHOP_SUFFIX = { '屋': 'ヤ', '堂': 'ドウ', '亭': 'テイ', '館': 'カン', '舎': 'シャ', '園': 'エン' };
 
-/* 合計行と思われる摘要 */
-TG.SUMMARY_ROW = /^(?:合計(?:金額|額)?|小計|総計|計|ご請求(?:金)?額|今回ご請求(?:金)?額|お支払い?合計|ご利用(?:金額)?合計|TOTAL)(?:$|[\s:：(\[（])/i;
+/* 合計行と思われる摘要（日付を読めない行だけに使う）。
+   カード・銀行の書き出しの末尾に付く「今回お支払金額」「ご利用件数」「件数」「総件数：3件」「以上」「前月繰越」も集計の行として分ける。
+   読み取り方の画面で「集計の行も明細として含める」を選べば、明細に戻せる。 */
+TG.SUMMARY_ROW = /^(?:合計(?:金額|額|件数)?|小計|総計|総合計|計|(?:ご利用|明細|取引|総)?件数|(?:今回|次回)?ご?請求(?:金)?額|(?:今回|次回)?お?支払い?(?:金)?額(?:合計)?|お支払い?合計|ご利用(?:金額)?合計|(?:前月|前回|次月|翌月)?繰越(?:残高|金額|額)?|以上|TOTAL)(?:$|[\s:：(\[（])/i;
 
 /* -------------------------------------------------------------------------
  * 禁止表現（税務上の可否を示唆する言い回し）。UI・理由・質問・CSVに出さない。
@@ -1260,9 +1262,15 @@ TG.detectDelim = function (text) {
   return best;
 };
 
-/* 日付：2026/9/1、2026-09-01、2026年9月1日、20260901、R8.9.1、令和8年9月1日、26/09/01、9/1（年なし） */
+/* 日付：2026/9/1、2026-09-01、2026年9月1日、20260901、R8.9.1、令和8年9月1日、26/09/01、9/1（年なし）。
+   日付のあとに時刻が付く形（2026/10/01 09:00:01、2026年10月5日 9:00、2026/10/13 午前9:00、2026-10-03T09:00:00+09:00、
+   2026/10/01 9時05分）は、時刻を外して日付だけを読む。書き出しには元のセル（時刻つき）をそのまま使う。 */
+TG.DATE_TIME_TAIL = /(?:\s+|T)(?:(?:午前|午後|AM|PM)\s*)?\d{1,2}(?::\d{1,2}){1,2}(?:\.\d+)?(?:\s*(?:午前|午後|AM|PM))?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?$/i;
+TG.DATE_TIME_TAIL_JA = /\s+(?:(?:午前|午後)\s*)?\d{1,2}時(?:\d{1,2}分(?:\d{1,2}秒)?)?$/;
 TG.parseDate = function (s, order) {
-  var t = TG.readable(s).replace(/\s+/g, '');
+  var t = TG.readable(s);
+  if (!t) return null;
+  t = t.replace(TG.DATE_TIME_TAIL, '').replace(TG.DATE_TIME_TAIL_JA, '').replace(/\s+/g, '');
   if (!t) return null;
   var m, y = null, mo, d, noYear = false;
   t = t.replace(/(?:\([日月火水木金土]\)|T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?Z?)$/i,'');
