@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- 外部への通信をブラウザの設定で止める（明細もプロフィールも、この端末の外へ出ない）。スクリプトはこのファイルに埋め込んだもの（ハッシュが一致するもの）だけを動かす -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-maruKeNjOxkGa64bW52wr6Hb4BoJpYKFI/5XfePNDxE='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Po/4figZ+1+lT01WxyZ8pwrq/lUhNRTabFiByVBBsg8='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light">
 <meta name="description" content="副業の内容を手がかりに、カード・銀行の明細を「事業候補・私用候補・要判断」に仕分け、本人が確定してCSVに書き出す整理ツール。データはこの端末の外へ送りません。">
@@ -237,6 +237,13 @@ main { max-width: 1240px; margin: 0 auto; padding: 18px 20px 60px; }
 .qcard .qb { grid-column: 2; grid-row: 1 / 3; }
 .qcard .qb { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .qcard .qb .btn.link { margin-left: auto; }
+.question-change { margin: 0 0 12px; padding: 8px 12px; border-inline-start: 2px solid var(--line); font-size: 13px; }
+.question-change h2, .question-change p, .question-change dl { margin: 0; }
+.question-change h2 { font-size: 14px; }
+.question-change dl > div { display: flex; flex-wrap: wrap; column-gap: 10px; }
+.question-change dt { font-weight: 700; }
+.question-change dd { margin: 0; }
+.question-change dd span { display: inline-block; }
 .question-count { color: var(--ink-2); white-space: nowrap; }
 
 .clues { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 14px; font-size: 13px; color: var(--ink-2); }
@@ -455,6 +462,8 @@ dialog.dlg::backdrop { background: rgba(20, 22, 26, .45); }
 .rv-foot .rv-btns .btn { min-height: 52px; font-size: 16px; }
 .rv-nav { grid-area: nav; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .rv-nav .grow { flex: 1; }
+.rv-undo { display: inline-block; text-align: left; max-width: 100%; }
+.rv-undo .undo-target { display: block; line-height: 1.35; overflow-wrap: anywhere; font-weight: 400; }
 .btn > .key { margin-left: -6px; }   /* 「あとで（↓）」のように、ボタンの文字とキーの案内を続けて見せる */
 .rv-opts { display: grid; gap: 8px; margin-top: 10px; font-size: 13.5px; }
 .rv-opts #rv-same summary { cursor: pointer; }
@@ -1598,6 +1607,87 @@ TG.balanceFlow = function (out, j) {
   return matched >= 2 && matched * 2 >= n ? pick : null;
 };
 
+/* 符号のない金額は、古い方から見た残高との差が合う行だけ向きを読む。
+ * 並びを逆にたどる場合も、書き出しの行順には触れない。 */
+TG.directionsFromBalances = function (rows, column) {
+  var limit = Number.MAX_SAFE_INTEGER / 100;
+  var balances = rows.map(function (row) {
+    var p = TG.parseAmount(String(row.cells[column] || ''));
+    return p && p.ok && Math.abs(p.value) < limit ? p.value : null;
+  });
+  var amount = function (i) {
+    var n = rows[i].amount;
+    return n !== null && n < limit ? n : null;
+  };
+  var carry = rows.map(function (row, i) {
+    return !row.raw.amount.trim() && balances[i] !== null && /繰越|繰り越し|CARRIED\s+FORWARD|OPENING\s+BALANCE/i.test(TG.readable(row.raw.desc));
+  });
+  var explicit = rows.map(function (row) { return TG.directionLabel(row.dirText); });
+  var fits = function (delta, n) { return Math.abs(delta - n) < 0.005; };
+  function reconcile(order) {
+    var dirs = rows.map(function (_, i) { return carry[i] ? 'carry' : explicit[i] || 'unknown'; });
+    var matched = 0;
+    order.forEach(function (i, k) {
+      var before = order[k - 1], n = amount(i);
+      if (carry[i] || balances[i] === null || n === null || !n) return;
+      if (balances[before] != null) {
+        var d = balances[i] - balances[before];
+        var dir = fits(d, n) ? 'in' : fits(d, -n) ? 'out' : null;
+        if (dir && (!explicit[i] || explicit[i] === dir)) {
+          dirs[i] = dir;
+          matched++;
+          return;
+        }
+      }
+      // 直前の残高に欠けや不一致があるときは、次の行だけ両側の残高と2件の金額で照合する。
+      if (explicit[i] || k < 2 || (balances[before] !== null && dirs[before] !== 'unknown')) return;
+      var anchor = order[k - 2], gap = amount(before);
+      if (balances[anchor] === null || (k > 2 && dirs[anchor] === 'unknown') || gap === null) return;
+      var total = balances[i] - balances[anchor];
+      var signs = explicit[before] === 'in' ? [1] : explicit[before] === 'out' ? [-1] : [1, -1];
+      var up = signs.some(function (sign) { return fits(total, sign * gap + n); });
+      var down = signs.some(function (sign) { return fits(total, sign * gap - n); });
+      if (up !== down) dirs[i] = up ? 'in' : 'out';
+    });
+    return { dirs: dirs, matched: matched };
+  }
+
+  var order = rows.map(function (_, i) { return i; });
+  var dates = rows.map(function (row) {
+    return row.pd ? (row.pd.y || 0) * 10000 + row.pd.m * 100 + row.pd.d : null;
+  });
+  var days = dates.filter(function (day) { return day !== null; });
+  var falls = days.some(function (_, i) { return i > 0 && days[i] < days[i - 1]; });
+  var rises = days.some(function (value, i) { return i > 0 && value > days[i - 1]; });
+  if (rises !== falls) {
+    if (falls) order.reverse();
+    var byDate = reconcile(order);
+    // 日付だけを並べ替える表計算では、同日の行だけ並びが逆にならないことがある。
+    // 同日内を反転した並びも照合し、根拠が同じ強さなら両方で一致した向きだけ使う。
+    var otherOrder = [], sameDay = false;
+    for (var start = 0; start < order.length;) {
+      var end = start + 1, day = dates[order[start]];
+      while (end < order.length && day !== null && dates[order[end]] === day) end++;
+      if (end > start + 1) sameDay = true;
+      for (var i = end - 1; i >= start; i--) otherOrder.push(order[i]);
+      start = end;
+    }
+    if (!sameDay) return byDate.dirs;
+    var other = reconcile(otherOrder);
+    if (byDate.matched !== other.matched) return (byDate.matched > other.matched ? byDate : other).dirs;
+    return byDate.dirs.map(function (dir, i) { return dir === other.dirs[i] ? dir : 'unknown'; });
+  }
+  if (!rises && carry[0] !== carry[rows.length - 1]) return reconcile(carry[0] ? order : order.reverse()).dirs;
+  if (!rises) {
+    var forward = reconcile(order);
+    var reverse = reconcile(order.slice().reverse());
+    if (forward.matched !== reverse.matched && Math.max(forward.matched, reverse.matched) >= 2) {
+      return (forward.matched > reverse.matched ? forward : reverse).dirs;
+    }
+  }
+  return rows.map(function (_, i) { return carry[i] ? 'carry' : explicit[i] || 'unknown'; });
+};
+
 /* 表 → 明細の行（元の文字列 raw と、読み取った値） */
 TG.buildRows = function (rows, an, opts) {
   opts = opts || {};
@@ -1662,7 +1752,23 @@ TG.buildRows = function (rows, an, opts) {
   }
   /* 単一金額列の符号。明示された区分は各行で優先し、残る行だけに符号の規則を使う。 */
   var posIsOut = true;
-  if (an.mode !== 'split') {
+  var balanceHeading = TG.norm((an.header || [])[r.balance] || '');
+  var amountHeading = TG.norm((an.header || [])[r.amount] || '');
+  var hasUnsignedAmounts = out.some(function (row) { return row.amount > 0; }) && !out.some(function (row) {
+    return row.amountSigned < 0 || /[+＋]/.test(row.raw.amount);
+  });
+  // 利用額の累計などを、銀行口座の残高とみなさない。
+  var accountBalance = r.balance >= 0 && !/利用|累計|ポイント|限度/.test(balanceHeading) &&
+    (/差引|現在|口座/.test(balanceHeading) || !/利用(?:金額|額)/.test(amountHeading));
+  if (an.mode !== 'split' && accountBalance && hasUnsignedAmounts) {
+    var rowDirections = TG.directionsFromBalances(out, r.balance);
+    out.forEach(function (row, i) {
+      row.dir = rowDirections[i];
+      if (row.dir === 'carry') delete row.amountBad;
+    });
+    an.signSource = 'balance-rows';
+    an.unverifiedDirection = rowDirections.filter(function (dir) { return dir === 'unknown'; }).length;
+  } else if (an.mode !== 'split') {
     var neg = 0, nz = 0, needsSign = false;
     var directionHints = new Set(), refundHints = new Set();
     out.forEach(function (it) {
@@ -1724,7 +1830,7 @@ TG.buildRows = function (rows, an, opts) {
   /* 入出金の区分の列があれば、それを優先する */
   out.forEach(function (it) {
     var explicit = TG.directionLabel(it.dirText);
-    if (explicit) it.dir = explicit;
+    if (explicit && it.dir !== 'carry') it.dir = explicit;
   });
   /* 年のない日付は、ほかの行で多い年を使う */
   var years = {};
@@ -1791,6 +1897,7 @@ TG.describeReading = function (st, opt) {
   push(r.date, '日付'); push(r.desc, '摘要（店名・内容）');
   if (an.mode === 'split') { push(r.out, '支払い（出金）'); push(r['in'], '入金'); } else push(r.amount, '金額');
   push(r.dir, '支払いか入金かの区分');
+  if (an.signSource === 'balance-rows') push(r.balance, '残高');
   parts.sort(function (a, b) { return a.j - b.j; });
   lines.push(parts.length ? parts.map(function (p) { return p.text; }).join('、') + 'として読みました。' : '日付・摘要・金額の列を見つけられませんでした。下の「列の役割」で選んでください。');
   var notes = (r.notes || []).slice().sort(function (a, b) { return a - b; });
@@ -1798,9 +1905,12 @@ TG.describeReading = function (st, opt) {
   var start = an.dataStart !== undefined ? an.dataStart : an.headerIndex + 1, n = st.rows.length + (opt.includeSummary ? st.summary.length : 0);
   lines.push((an.headerIndex >= 0 ? TG.sourceLine(st.source, an.headerIndex) + '行目を見出しとして、' : '見出しの行がないため、中身から列を決めました。') + (TG.sourceLine(st.source, start) || (start + 1)) + '行目から ' + n + '件を明細として読みました。' +
     (st.summary.length && !opt.includeSummary ? '「合計」などの集計の行（' + st.summary.length + '行）は、明細に含めていません。' : ''));
-  if (an.mode !== 'split' && r.amount >= 0) lines.push(r.dir >= 0 ? '支払いか入金かは、区分の列の書き方で見分けました。' : '金額は、' + (st.posIsOut ? 'プラスを支払い、マイナスを返金・入金' : 'マイナスを支払い、プラスを入金') + 'として読みました。');
+  if (an.signSource === 'balance-rows') {
+    lines.push('区分の列に向きが書かれた行はその区分を使い、それ以外は直前の残高と金額を行ごとに照合します。');
+    if (an.unverifiedDirection) lines.push('向き未確認は ' + an.unverifiedDirection + '件です。向きは元の明細で確かめてください。');
+  } else if (an.mode !== 'split' && r.amount >= 0) lines.push(r.dir >= 0 ? '支払いか入金かは、区分の列の書き方で見分けました。' : '金額は、' + (st.posIsOut ? 'プラスを支払い、マイナスを返金・入金' : 'マイナスを支払い、プラスを入金') + 'として読みました。');
   var noDate = 0, noAmount = 0;
-  st.rows.forEach(function (x) { if (!x.date) noDate++; if (x.amount === null) noAmount++; });
+  st.rows.forEach(function (x) { if (!x.date) noDate++; if (x.amount === null && x.dir !== 'carry') noAmount++; });
   if (noDate || noAmount) lines.push([noDate ? '日付を読み取れない行が ' + noDate + '件' : '', noAmount ? '金額を読み取れない行が ' + noAmount + '件' : ''].filter(Boolean).join('、') + 'あります。これらは要判断にします。');
   return lines;
 };
@@ -2734,7 +2844,7 @@ TG.prepRow = function (row) {
   var noteText = row.itemNotes ? TG.purchaseNotes(row).join(' ') : (row.notesText || '');
   var text = (row.raw.desc || '') + ' ' + noteText;
   var forms = TG.textForms(text);
-  var det = TG.detectType(forms, row.dir);
+  var det = row.dir === 'unknown' || row.dir === 'carry' ? { type: null, hits: [] } : TG.detectType(forms, row.dir);
   // 摘要が交通の取引を示していれば、訪問先・用事の備考で別の商品に読み替えない。
   if (noteText && det.type && det.type.nature !== 'money' && det.type.id !== 'transit' && det.type.id !== 'taxi') {
     var fromDesc = TG.detectType(TG.textForms(row.raw.desc), row.dir);
@@ -2921,6 +3031,14 @@ TG.set = function (r, cat, rule, short, long) { r.cat = cat; r.rule = rule; r.sh
 /* 1件の仕分け（返金の元を探す必要があるものは second=true のときに決める） */
 TG.decide = function (row, r, pp, ctx, rows, res, second) {
   var t = r.type, desc = row.raw.desc || '';
+  if (row.dir === 'carry') {
+    TG.set(r, 'ask', 'carry', '繰越残高', '繰越残高の行です。取引の向きは付けず、元の表記のままCSVに残します。');
+    return true;
+  }
+  if (row.dir === 'unknown') {
+    TG.set(r, 'ask', 'direction-unknown', '向きは元の明細で確かめてください', '残高と金額から、この行の向きを確かめられませんでした。向きは元の明細で確かめてください。');
+    return true;
+  }
   if (!row.date || row.amount === null) {
     var missing = !row.date && row.amount === null ? '日付・金額' : (!row.date ? '日付' : '金額');
     TG.set(r, 'ask', 'unreadable', missing + 'を読み取れませんでした', missing + 'を読み取れませんでした。元の明細を確かめて、事業か私用かを選んでください。');
@@ -3266,6 +3384,8 @@ TG.findOriginal = function (row, r, rows, res) {
 
 /* 要判断の確認で出す質問 */
 TG.questionFor = function (row, r) {
+  if (row.dir === 'unknown') return '元の明細で、この取引の向きと副業との関係を確かめましたか？';
+  if (row.dir === 'carry') return '元の明細で、どの残高を繰り越した行か確かめましたか？';
   if (r.needsPurchaseDetails) return 'この日にこのお店で買ったものは、仕事で使うためのものでしたか？';
   if (r.rule === 'transport') return TG.TRANSPORT_REVIEW[r.transport][2];
   if (r.rule === 'purpose-conflict') return '今回の支払いは、ご自身の副業のためでしたか？';
@@ -3328,6 +3448,7 @@ TG.classifyAll = function (rows, pp, ctx) {
     var used = r.rule === 'work-word' ? r.actSig : (r.rule === 'income-match' ? r.paySig : r.linkSig);
     r.sigIds = used ? [used.id || 'receive'] : [];
     if (r.rule === 'transport' && ['ic','charge','purchase'].indexOf(r.transport) >= 0) r.typeLabel = { ic: 'ICの利用', charge: 'チャージ', purchase: 'ICでの買い物' }[r.transport];
+    else if (row.dir === 'unknown' || row.dir === 'carry') r.typeLabel = row.dir === 'carry' ? '繰越残高' : '向き未確認';
     else if (r.rule === 'purpose-conflict') r.typeLabel = '支払い';
     else if (r.rule === 'atm-fee') r.typeLabel = 'ATMの手数料';
     else if (r.rule === 'income-deposit') r.typeLabel = '現金の預け入れ';
@@ -3389,7 +3510,7 @@ TG.tally = function (rows, res, decisions) {
   var t = { biz: { n: 0, done: 0, sum: 0 }, ask: { n: 0, done: 0, sum: 0 }, pvt: { n: 0, done: 0, sum: 0 }, all: rows.length, done: 0, finalBiz: 0, finalPvt: 0 };
   rows.forEach(function (row, i) {
     var c = res[i].cat, d = decisions[row.key];
-    t[c].n++; t[c].sum += row.amount || 0;
+    t[c].n++; if (row.dir !== 'unknown' && row.dir !== 'carry') t[c].sum += row.amount || 0;
     if (d && (d.final === 'biz' || d.final === 'pvt')) {
       t[c].done++; t.done++;
       if (d.final === 'biz') t.finalBiz++; else t.finalPvt++;
@@ -3616,6 +3737,8 @@ TG.mergeSaved = function (base, local, remote) {
       out.ds[k]=map(base.ds&&base.ds[k],local.ds[k],remote.ds[k],'保留');
     });
     out.ds.questionsUsed=Math.max(local.ds.questionsUsed||0,remote.ds.questionsUsed||0);
+    var localChange = local.ds.lastQuestionChange, remoteChange = remote.ds.lastQuestionChange;
+    if (remoteChange && (!localChange || remoteChange.at > localChange.at)) out.ds.lastQuestionChange = remoteChange;
   }
   function ruleMap(rules) { var m={}; (rules||[]).forEach(function(r){ m[r.datasetId+'|'+r.key]=r; }); return m; }
   out.rules=Object.values(map(ruleMap(base.rules),ruleMap(local.rules),ruleMap(remote.rules),'覚えた店'));
@@ -3738,7 +3861,8 @@ TG.ruleUpsert = function (key, final, memo) {
   if (i === undefined) return;
   var row = D.rows[i], r = D.res[i];
   S.rules = S.rules.filter(function (x) { return !(x.datasetId === S.ds.id && x.key === key); });
-  if (r.transport || r.needsPurchaseDetails || r.rule === 'purpose-conflict' || !r.tokens || !r.tokens.length) return;
+  if (row.dir === 'unknown' || row.dir === 'carry' || r.transport || r.needsPurchaseDetails ||
+      r.rule === 'purpose-conflict' || !r.tokens || !r.tokens.length) return;
   S.rules.push({ datasetId: S.ds.id, key: key, tokens: r.tokens, type: r.base ? r.base.id : (r.type ? r.type.id : ''), final: final, memo: memo ? String(memo).slice(0, 200) : '', desc: row.raw.desc, dateLabel: row.date ? row.date.label : row.raw.date, file: S.ds.name, at: Date.now() });
   if (S.rules.length > 5000) S.rules = S.rules.slice(-5000);
 };
@@ -4149,7 +4273,7 @@ TG.SAMPLE = {
         var notice = (sheet ? 'Excelのシート「' + sheet + '」から、' : '') + D.rows.length + '件を読み込み、仕分けました。' + (ruled ? '覚えた店から ' + ruled + '件を候補にしています。' : '');
         say(notice);
         if (sheet || ruled) toast(notice, true);
-        if (D.st.analysis.confidence !== 'high' || D.st.analysis.signNeedsReview || D.st.analysis.signGuessed || (D.st.analysis.signBalance && D.st.analysis.signSource !== 'manual')) openImport(true);
+        if (D.st.analysis.confidence !== 'high' || D.st.analysis.signNeedsReview || D.st.analysis.signGuessed || D.st.analysis.unverifiedDirection || (D.st.analysis.signBalance && D.st.analysis.signSource !== 'manual')) openImport(true);
         else { var h = $('#view h1'); if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); } }
       }
       if (TG.practice && !force) endPractice();
@@ -4172,17 +4296,25 @@ TG.SAMPLE = {
     return !boardQuery || rowText(row).includes(TG.norm(boardQuery));
   }
   var boardMoreOpen = false;   /* 「プロフィールの言葉で明細を強調する」を開いたままにするか（描き直しても閉じない） */
+  function flowLabel(row) {
+    return { in: '入金', out: '支払い', unknown: '向き未確認', carry: '繰越残高' }[row.dir] || '';
+  }
+  function rowFlowPrefix(row) {
+    var label = row.dir === 'out' ? '' : flowLabel(row);
+    return label ? '<small>' + label + ' </small>' : '';
+  }
   function viewBoard() {
     if (boardFile!==S.ds.id) { boardQuery=''; boardLimit={biz:80,ask:80,pvt:80}; boardFile=S.ds.id; }
     var t = D.tally, an = D.st.analysis;
     var fmt = an.mode === 'split' ? '銀行形式（出金・入金の2列）' : (an.roles.dir >= 0 ? '金額1列・入出金の区分列を優先' : '金額1列・' + (D.st.posIsOut ? 'プラス' : 'マイナス') + 'が支払い');
-    if (an.signBalance === 'mixed') fmt = '金額1列・支払いと入金を分けて読めていません';
+    if (an.signSource === 'balance-rows') fmt = '金額1列・残高を行ごとに照合' + (an.unverifiedDirection ? '（向き未確認 ' + an.unverifiedDirection + '件）' : '');
+    else if (an.signBalance === 'mixed') fmt = '金額1列・支払いと入金を分けて読めていません';
     return '<section class="view" aria-labelledby="h-bd">' +
       '<div class="bd-top"><div><h1 class="bd-title" id="h-bd">仕分けの結果と確認</h1>' +
       '<div class="bd-file"><span class="fn">' + esc(S.ds.name) + '</span><span>' + D.rows.length + '件</span><span>' + fmt + '</span>' +
       '<button type="button" class="btn link" data-act="import">読み取り方を見る</button><button type="button" class="btn link" data-act="new-file">別の明細を読み込む</button></div></div>' +
       progressHtml(t) + '</div>' +
-      nextHtml() + questionHtml() +
+      nextHtml() + questionHtml() + questionChangeHtml() +
       '<div class="board-bar"><div class="board-tools"><label class="board-search"><span class="sr">明細を探す（店名・金額・メモ・元行番号・保留）</span><input type="search" id="board-search" value="'+esc(boardQuery)+'" placeholder="明細を探す"></label>' +
       '<button type="button" class="toggle" data-act="only-open" aria-pressed="' + !!S.onlyOpen + '">' + IC.check + '未確認だけ表示</button> ' +
       '<button type="button" class="btn link" data-act="how">仕分けの決まり</button></div>' +
@@ -4349,33 +4481,80 @@ TG.SAMPLE = {
     var keys = group === 'remaining' ? work.open.filter(function (k) { return !heldTransit(k); }) : work.byRecord[group] || work[group];
     if (keys && keys.length) openReview(keys, 'queue', group === 'open' || group === 'remaining' ? 'all-records' : true);
   }
-  function deferReview() {
-    var R = TG.RV, key = R.queue[R.pos], r = D.res[D.byKey[key]];
-    if (r.rule === 'transport' && !S.dec[key]) {
-      var held = S.ds.transitHeld || (S.ds.transitHeld = {});
-      held[key] = ($('#rv-memo') || {}).value || '';
+  function reviewState(key) {
+    return {
+      key: key,
+      decision: S.dec[key] || null,
+      draft: S.purchaseDetails[key] || null,
+      held: heldTransit(key) ? S.ds.transitHeld[key] : null,
+      deferred: !!(S.ds.deferred && S.ds.deferred[key]),
+      skipped: TG.RV.deferred.has(key)
+    };
+  }
+  function finishDefer(action) {
+    var R = TG.RV, key = R.queue[R.pos];
+    if (action) {
+      R.undo.push(action);
       save(true);
     }
-    if (R.mode === 'queue') { R.pos = nextOpen(R.pos + 1); drawReview(); }
-    else $('#dlg-review').close();
+    if (R.mode === 'queue') {
+      R.pos = nextOpen(R.pos + 1);
+      drawReview();
+      if (action && $('#dlg-review[open]')) {
+        var message = undoTarget(action) + 'を保留しました。';
+        say(message); showDecision(key, message);
+      }
+    } else $('#dlg-review').close();
+  }
+  function deferReview(markForLater) {
+    var R = TG.RV, key = R.queue[R.pos], r = D.res[D.byKey[key]];
+    var transit = r.rule === 'transport' && !S.dec[key];
+    if (!transit && !markForLater) { finishDefer(null); return; }
+    saveDraft();
+    var action = { pos: R.pos, label: '保留', prev: [reviewState(key)] };
+    if (transit) {
+      var held = S.ds.transitHeld || (S.ds.transitHeld = {});
+      held[key] = ($('#rv-memo') || {}).value || '';
+    } else {
+      S.ds.deferred = S.ds.deferred || {};
+      S.ds.deferred[key] = true;
+    }
+    R.deferred.add(key);
+    finishDefer(action);
   }
   function deferRidePair() {
     var R = TG.RV, key = R.queue[R.pos], other = matchingRide(D.byKey[key]);
     if (!other || S.dec[key] || S.dec[other.key]) return;
+    saveDraft();
+    var action = { pos: R.pos, label: '保留', prev: [reviewState(key), reviewState(other.key)] };
     var held = S.ds.transitHeld || (S.ds.transitHeld = {});
-    var saved = [key, other.key].map(function (k) {
-      return { key:k, memo:heldTransit(k) ? held[k] : null, skipped:R.deferred.has(k) };
-    });
-    var memo = $('#rv-memo').value;
-    held[key] = memo;
+    held[key] = $('#rv-memo').value;
     if (!heldTransit(other.key)) held[other.key] = '';
     R.deferred.add(key);
     R.deferred.add(other.key);
-    R.undo.push({ pos:R.pos, pair:saved, memo:memo });
-    save(true);
-    say('この2件を記録待ちにしました');
-    if (R.mode === 'queue') { R.pos = nextOpen(R.pos + 1); drawReview(); }
-    else $('#dlg-review').close();
+    finishDefer(action);
+  }
+
+  function questionCounts() {
+    return ['biz', 'ask', 'pvt'].map(function (cat) { return D.tally[cat].n; });
+  }
+  function questionChangeHtml() {
+    var change = S.ds.lastQuestionChange;
+    if (!change || !Array.isArray(change.before) || !Array.isArray(change.after) ||
+        change.before.length !== 3 || change.after.length !== 3 ||
+        !change.before.concat(change.after).every(function (n) { return Number.isSafeInteger(n) && n >= 0; })) return '';
+    var topic = TG.TOPICS.find(function (tp) { return tp.id === change.topic; });
+    if (!topic || (change.answer !== 'yes' && change.answer !== 'no')) return '';
+    function countText(counts) {
+      return ['biz', 'ask', 'pvt'].map(function (cat, i) {
+        return '<span>' + TG.CAT[cat].label + ' ' + counts[i] + '件</span>';
+      }).join(' ／ ');
+    }
+    return '<section class="question-change" aria-labelledby="question-change-h"><h2 id="question-change-h">回答時の候補件数</h2>' +
+      '<p>' + esc(topic.q) + '「' + esc(topic[change.answer]) + '」</p>' +
+      '<dl><div><dt>回答前</dt><dd>' + countText(change.before) + '</dd></div>' +
+      '<div><dt>回答後</dt><dd>' + countText(change.after) + '</dd></div></dl>' +
+      (change.before.every(function (n, i) { return n === change.after[i]; }) ? '<p>候補ごとの件数は同じでした。</p>' : '') + '</section>';
   }
   function questionHtml() {
     var q = D.topics[0];
@@ -4427,9 +4606,9 @@ TG.SAMPLE = {
     if (!d && S.purchaseDetails[row.key]) notes += '<span class="note soft">記入の下書きあり</span>';
     var hit = TG.hl && (r.sigIds || []).indexOf(TG.hl) >= 0;
     var status = !d && heldTransit(row.key) && r.rule === 'transport' ? '記録待ち' : '未確認';
-    var label = dateFull(row) + '、' + (row.raw.desc || '摘要なし') + '、' + (row.dir === 'in' ? '入金 ' : '') + amountWithUnit(row) + '、' + (sourceLine ? sourceLine + '、' : '') + TG.CAT[r.cat].label + '、' + r.short + '、' + (d ? decisionLabel(d) + 'で確定' : status);
+    var label = dateFull(row) + '、' + (row.raw.desc || '摘要なし') + '、' + (row.dir === 'out' ? '' : flowLabel(row) + ' ') + amountWithUnit(row) + '、' + (sourceLine ? sourceLine + '、' : '') + TG.CAT[r.cat].label + '、' + r.short + '、' + (d ? decisionLabel(d) + 'で確定' : status);
     return '<button type="button" class="card' + (TG.moved && TG.moved[row.key] ? ' moved' : '') + (hit ? ' hit' : '') + '" data-act="open" data-key="' + row.key + '" data-state="' + (d ? 'done' : 'open') + '"' + (d ? ' data-final="' + d.final + '"' : '') + ' aria-label="' + esc(label) + '">' +
-      '<span class="c1"><span class="cd num">' + dateLbl(row) + '</span><span class="cn">' + esc(row.raw.desc || '（摘要なし）') + '</span><span class="ca num">' + (row.dir === 'in' ? '<small>入金 </small>' : '') + amountWithUnit(row) + '</span></span>' +
+      '<span class="c1"><span class="cd num">' + dateLbl(row) + '</span><span class="cn">' + esc(row.raw.desc || '（摘要なし）') + '</span><span class="ca num">' + rowFlowPrefix(row) + amountWithUnit(row) + '</span></span>' +
       '<span class="c2"><span class="ct">' + esc(r.typeLabel) + '</span><span class="cw">' + esc(r.short) + '</span></span>' +
       '<span class="c3">' + notes + '<span class="st">' + finalLbl(d, r) + '</span></span></button>';
   }
@@ -4486,10 +4665,21 @@ TG.SAMPLE = {
     for (var p = from; p < R.queue.length; p++) if (!S.dec[R.queue[p]] && !R.deferred.has(R.queue[p])) return p;
     return R.queue.length;
   }
+  function undoTarget(action) {
+    var row = D.rows[D.byKey[action.prev[0].key]];
+    return dateLbl(row) + ' ' + (row.raw.desc || '摘要なし') + '（元' + row.line + '行目' +
+      (action.prev.length > 1 ? 'ほか' + (action.prev.length - 1) + '件' : '') + '）';
+  }
+  function undoButton(action, keyTip) {
+    if (!action) return '';
+    return '<button type="button" class="btn rv-undo" data-act="rv-undo">元に戻す' + (keyTip || '') +
+      '<small class="undo-target">' + esc(undoTarget(action) + '・' + action.label) + '</small></button>';
+  }
   function drawReview() {
     var R = TG.RV, dlg = $('#dlg-review');
     if (!R || !dlg) return;
     var inner = $('.dlg-in', dlg);
+    var lastAction = R.undo[R.undo.length - 1];
     if (R.mode === 'queue' && R.pos >= R.queue.length) {
       var t = D.tally, left = R.queue.filter(function (k) { return !S.dec[k]; }).length, bl = t.biz.n - t.biz.done, pl = t.pvt.n - t.pvt.done;
       if ((R.grouped === 'all-records' || R.grouped === 'one-held') && t.done === t.all && R.undo.length) {
@@ -4501,14 +4691,14 @@ TG.SAMPLE = {
       if (R.grouped === 'one-held') { dlg.close(); return; }
       if (R.grouped && t.ask.n > t.ask.done) {
         var waiting = transitWork().held.length;
-        inner.innerHTML = dlgHead('dlg-review', R.grouped === 'other' ? '明細の確認' : '交通の確認') + '<div class="dlg-b"><h3>今回の確認はここまでです</h3><p>確定 ' + t.done + ' / ' + t.all + '件。交通の記録待ちは ' + waiting + '件です。</p></div><div class="dlg-f">' + (R.undo.length ? '<button class="btn" data-act="rv-undo">元に戻す</button>' : '') + '<span class="grow"></span><button class="btn primary" data-act="close" data-dlg="dlg-review">一覧に戻る</button></div>';
+        inner.innerHTML = dlgHead('dlg-review', R.grouped === 'other' ? '明細の確認' : '交通の確認') + '<div class="dlg-b"><h3>今回の確認はここまでです</h3><p>確定 ' + t.done + ' / ' + t.all + '件。交通の記録待ちは ' + waiting + '件です。</p></div><div class="dlg-f">' + undoButton(lastAction) + '<span class="grow"></span><button class="btn primary" data-act="close" data-dlg="dlg-review">一覧に戻る</button></div>';
         $('.primary',inner).focus();
         return;
       }
       /* 次の作業へ、そのまま進めるようにする */
       var cont = left ? '' : (bl ? '<button type="button" class="btn primary" data-act="rv-next" data-to="biz">続けて事業候補 ' + bl + '件を確認する' + IC.arrowR + '</button>' : (pl ? '<button type="button" class="btn primary" data-act="rv-next" data-to="pvt">続けて私用候補 ' + pl + '件を確認する' + IC.arrowR + '</button>' : '<button type="button" class="btn primary" data-act="rv-next" data-to="export">CSVの書き出しへ' + IC.arrowR + '</button>'));
       inner.innerHTML = dlgHead('dlg-review', '要判断の確認') + '<div class="dlg-b"><div class="rv-done">' + IC.ok + '<h3>' + (left ? 'この確認で保留した明細が' + left + '件あります' : '要判断はすべて確定しました') + '</h3><p>' + (left ? '一覧で、現在の候補と保存した記入を確認できます。' : (bl || pl ? '次は、事業候補と私用候補を一覧で確認します。' : 'すべての明細を確定しました。')) + '</p></div></div>' +
-        '<div class="dlg-f">' + (R.undo.length ? '<button type="button" class="btn" data-act="rv-undo">元に戻す</button>' : '') + '<span class="grow"></span><button type="button" class="btn' + (cont ? '' : ' primary') + '" data-act="close" data-dlg="dlg-review">一覧に戻る</button>' + cont + '</div>';
+        '<div class="dlg-f">' + undoButton(lastAction) + '<span class="grow"></span><button type="button" class="btn' + (cont ? '' : ' primary') + '" data-act="close" data-dlg="dlg-review">一覧に戻る</button>' + cont + '</div>';
       var fb = $('[data-act="rv-next"]', inner) || $('[data-act="close"].primary', inner); if (fb) fb.focus();
       return;
     }
@@ -4538,11 +4728,11 @@ TG.SAMPLE = {
     /* 理由の文に「摘要の〜から、種類を〜と読み取りました」があれば、同じことをここでは繰り返さない */
     var readLine = r.quoted.length && r.rule !== 'purpose-conflict' && r.long.indexOf(TG.readFrom(r)) < 0 ? [TG.readFrom(r) + '「' + r.typeLabel + '」と推定'] : [];
     var facts = readLine.concat(r.facts || []);
-    var inOut = row.dir === 'in' ? ((r.type && r.type.id === 'refund') || r.rule === 'refund' ? '返金' : '入金') : '支払い';
+    var inOut = row.dir === 'in' && (r.rule === 'refund' || (r.type && r.type.id === 'refund')) ? '返金' : flowLabel(row);
     if (D.st.analysis.signBalance === 'mixed') inOut = '支払い／入金は未確認';
     var bizSub = row.dir === 'in' ? '副業に関係する入金' : '仕事で使った', pvtSub = row.dir === 'in' ? '副業に関係しない' : '仕事ではない';
-    if (D.st.analysis.signBalance === 'mixed') { bizSub = '副業に関係する'; pvtSub = '副業に関係しない'; }
-    var memoField = '<label class="memo"><span>' + (targeted ? 'この行の照合メモ（任意・CSVに保存）' : 'メモ（任意。CSVの理由に残ります）') + '</span><input type="text" id="rv-memo" maxlength="200" value="' + esc(d ? d.memo : ((S.purchaseDetails[key] || {}).memoDraft || (heldTransit(key) ? S.ds.transitHeld[key] : ''))) + '" placeholder="' + (targeted ? '利用番号・乗車時刻・照合した用途' : row.dir === 'in' ? '入金の心当たりや照合した記録' : '何に使ったか、何を見て確かめたか') + '"></label>';
+    if (D.st.analysis.signBalance === 'mixed' || row.dir === 'unknown' || row.dir === 'carry') { bizSub = '副業に関係する'; pvtSub = '副業に関係しない'; }
+    var memoField = '<label class="memo"><span>' + (targeted ? 'この行の照合メモ（任意・CSVに保存）' : 'メモ（任意。CSVの理由に残ります）') + '</span><input type="text" id="rv-memo" maxlength="200" value="' + esc(d ? d.memo : ((S.purchaseDetails[key] || {}).memoDraft || (heldTransit(key) ? S.ds.transitHeld[key] : ''))) + '" placeholder="' + (targeted ? '利用番号・乗車時刻・照合した用途' : row.dir === 'in' ? '入金の心当たりや照合した記録' : row.dir === 'out' ? '何に使ったか、何を見て確かめたか' : '元の明細で確かめた内容') + '"></label>';
     var body = '<div class="dlg-b">' +
       '<div class="rv-item"><div class="rv-date">' + dateFull(row) + '</div><div class="rv-desc" tabindex="-1">' + esc(row.raw.desc || '（摘要なし）') + '</div>' + reading +
       '<div class="rv-amt num">' + amountWithUnit(row) + '<small>' + inOut + (fmtNote.length ? '（元の表記：' + esc(row.raw.amount) + '）' : '') + '</small></div>' +
@@ -4582,7 +4772,7 @@ TG.SAMPLE = {
     var buttons = '<div class="rv-btns" role="group" aria-labelledby="rv-q"><button type="button" class="btn biz" data-act="rv-decide" data-final="biz" aria-pressed="' + (!!d && d.final === 'biz') + '">事業<small>' + bizSub + keyTip(mate ? '←・Enter' : '←') + '</small></button>' +
       '<button type="button" class="btn pvt" data-act="rv-decide" data-final="pvt" aria-pressed="' + (!!d && d.final === 'pvt') + '">私用<small>' + pvtSub + keyTip(mate ? '→・Enter' : '→') + '</small></button></div>';
     var nav = R.mode === 'queue'
-      ? '<button type="button" class="btn" data-act="rv-prev"' + (R.pos ? '' : ' disabled') + '>前へ</button>' + (offerHold ? '' : '<button type="button" class="btn" data-act="rv-skip">あとで' + keyTip('↓') + '</button>') + (R.undo.length ? '<button type="button" class="btn" data-act="rv-undo">元に戻す' + keyTip('Z') + '</button>' : '')
+      ? '<button type="button" class="btn" data-act="rv-prev"' + (R.pos ? '' : ' disabled') + '>前の明細へ</button>' + (offerHold ? '' : '<button type="button" class="btn" data-act="rv-skip">あとで' + keyTip('↓') + '</button>') + undoButton(lastAction, keyTip('Z'))
       : (offerHold ? '' : (d ? '<button type="button" class="btn" data-act="rv-clear">未確認に戻す</button>' : '') + '<span class="grow"></span><button type="button" class="btn" data-act="close" data-dlg="dlg-review">' + (d ? '閉じる' : '確定せず一覧に戻る') + '</button>');
     var hold = !d && r.rule!=='transport' ? '<button class="btn sm" data-act="defer-normal">保留して後日再開</button>' : '';
     var foot = '<div class="dlg-f rv-foot">' + question + buttons + hold + (nav ? '<div class="rv-nav">' + nav + '</div>' : '') + '</div>';
@@ -4598,10 +4788,10 @@ TG.SAMPLE = {
     var badge = $('.card[data-key="' + key + '"] .final');
     if (!active && badge && badge.getClientRects().length) {
       badge.classList.add('decision-check');
-      return;
     }
     var region = active || $('#export-notice') || $('.bd-file');
     if (!region) return;
+    var previous = $('.review-receipt', region); if (previous) previous.remove();
     var receipt = document.createElement('p');
     receipt.className = 'review-receipt decision-check';
     receipt.innerHTML = IC.check + esc(message);
@@ -4622,12 +4812,12 @@ TG.SAMPLE = {
       });
     }
     saveDraft();
-    var prev = keys.map(function (k) { return { key: k, held: heldTransit(k) ? S.ds.transitHeld[k] : null, d: S.dec[k] ? JSON.parse(JSON.stringify(S.dec[k])) : null, draft: S.purchaseDetails[k] ? JSON.parse(JSON.stringify(S.purchaseDetails[k])) : null }; });
+    var prev = keys.map(reviewState);
     if (!TG.decideRow(key, final, memo, R.mode === 'queue' ? 'review' : 'card', itemEl ? itemEl.value : undefined)) { say('入力内容を確認してください'); return; }
     keys.slice(1).forEach(function (k) { TG.decideRow(k, final, null, 'same-shop'); });
-    R.undo.push({ pos: R.pos, prev: prev });
+    R.undo.push({ pos: R.pos, label: TG.CAT[final].final, prev: prev });
     retally(); save(true);
-    var message = '元明細' + D.rows[i].line + '行目を' + TG.CAT[final].final + 'で確定しました' +
+    var message = '元明細' + D.rows[i].line + '行目を' + TG.CAT[final].final + 'で確定しました（' + (D.rows[i].raw.desc || '摘要なし') + '）' +
       (keys.length > 1 ? '（選択したほかの' + (keys.length - 1) + '件も）' : '');
     say(message);
     if (R.mode === 'queue') {
@@ -4641,24 +4831,20 @@ TG.SAMPLE = {
   }
   function reviewUndo() {
     var R = TG.RV; if (!R || !R.undo.length) return;
-    var u = R.undo.pop();
-    if (u.pair) {
-      u.pair.forEach(function (p) {
-        if (p.memo === null) delete S.ds.transitHeld[p.key]; else S.ds.transitHeld[p.key] = p.memo;
-        if (!p.skipped) R.deferred.delete(p.key);
-      });
-      R.pos = u.pos; save(true); drawReview(); $('#rv-memo').value = u.memo;
-      say('2件の保留を取り消しました'); return;
-    }
-    u.prev.forEach(function (p) {
-      if (p.d) { S.dec[p.key] = p.d; TG.ruleUpsert(p.key, p.d.final, p.d.memo); } else TG.decideRow(p.key, null);
+    var action = R.undo.pop(), target = undoTarget(action);
+    action.prev.forEach(function (p) {
+      if (p.decision) { S.dec[p.key] = p.decision; TG.ruleUpsert(p.key, p.decision.final, p.decision.memo); }
+      else if (S.dec[p.key]) TG.decideRow(p.key, null);
       if (p.draft) S.purchaseDetails[p.key] = p.draft; else delete S.purchaseDetails[p.key];
-      if (p.held != null) {
-        S.ds.transitHeld = S.ds.transitHeld || {};
-        S.ds.transitHeld[p.key] = p.held;
-      }
+      if (p.deferred) (S.ds.deferred || (S.ds.deferred = {}))[p.key] = true;
+      else if (S.ds.deferred) delete S.ds.deferred[p.key];
+      if (p.held !== null) (S.ds.transitHeld || (S.ds.transitHeld = {}))[p.key] = p.held;
+      else if (S.ds.transitHeld) delete S.ds.transitHeld[p.key];
+      if (p.skipped) R.deferred.add(p.key); else R.deferred.delete(p.key);
     });
-    R.pos = u.pos; retally(); save(); drawReview(); say('ひとつ前の確定を元に戻しました');
+    R.pos = action.pos; retally(); save(true); drawReview();
+    var message = target + 'の' + (action.label === '保留' ? '保留' : action.label + 'での確定') + 'を取り消しました。';
+    say(message); showDecision(action.prev[0].key, message);
   }
   function reviewKeys(e) {
     var R = TG.RV; if (!R || R.mode !== 'queue') return;
@@ -4768,9 +4954,11 @@ TG.SAMPLE = {
       var colLbl = excel ? TG.colLetter(TG.sourceColumn(src, j)) + '列' : (j + 1) + '列目';
       rowsHtml += '<tr><th scope="row">' + colLbl + (an.headerIndex >= 0 ? '<small>' + esc(an.header[j] || '（空欄）') + '</small>' : '') + '</th><td><select data-col="' + j + '" aria-label="' + colLbl + 'の役割">' + opts.map(function (o) { return '<option value="' + o + '"' + (roleOf(j) === o ? ' selected' : '') + '>' + TG.ROLE_LABEL[o] + '</option>'; }).join('') + '</select></td><td class="smp">' + samples.map(esc).join(' ／ ') + '</td></tr>';
     }
-    var prev = D.rows.slice(0, 5).map(function (row) { return '<tr><td>' + esc(row.raw.date) + ' → ' + (row.date ? row.date.iso + '（' + row.date.wd + '）' : '読めません') + '</td><td>' + esc(row.raw.desc) + '</td><td class="r">' + esc(row.raw.amount) + ' → ' + (row.dir === 'in' ? '入金 ' : '支払い ') + amt(row) + '</td></tr>'; }).join('');
+    var prev = D.rows.slice(0, 5).map(function (row) { return '<tr><td>' + esc(row.raw.date) + ' → ' + (row.date ? row.date.iso + '（' + row.date.wd + '）' : '読めません') + '</td><td>' + esc(row.raw.desc) + '</td><td class="r">' + esc(row.raw.amount) + ' → ' + flowLabel(row) + (row.dir === 'carry' ? '' : ' ' + amt(row)) + '</td></tr>'; }).join('');
     var modeOpt = an.mode === 'split'
       ? '<p class="lane-d" style="margin:8px 0">出金・入金の2列の明細です。CSVの金額には、出金・入金のどちらかに入っている元の値を、そのまま書きます。</p>'
+      : an.signSource === 'balance-rows'
+      ? '<p class="lane-d" style="margin:8px 0">残高があるため、全行に同じ向きは設定せず、行ごとに照合します。</p>'
       : '<div class="opt-row"><b>金額の向き：</b><label><input type="radio" name="posout" value="1"' + (D.st.posIsOut ? ' checked' : '') + '>プラスが支払い（マイナスは返金・入金）</label><label><input type="radio" name="posout" value="0"' + (!D.st.posIsOut ? ' checked' : '') + '>マイナスが支払い</label></div>';
     var issues = (src && src.notes ? src.notes : []).concat(an.issues);
     var notice = [];
@@ -4784,6 +4972,7 @@ TG.SAMPLE = {
     var summary = TG.describeReading(st, { excel: excel, includeSummary: !!S.ds.includeSummary });
     var body = '<div class="dlg-b"><div class="imp-sum" aria-labelledby="imp-sum-h"><p class="imp-h" id="imp-sum-h">次のように読みました</p><ul>' + summary.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' +
       (auto && notice.length ? '<p class="imp-warn" role="status">' + esc(notice.join(' ')) + '</p>' : '') +
+      (an.unverifiedDirection ? '<p class="imp-warn">向き未確認の元行：' + D.rows.filter(function (row) { return row.dir === 'unknown'; }).slice(0, 10).map(function (row) { return row.line + '行目'; }).join('、') + (an.unverifiedDirection > 10 ? ' ほか' + (an.unverifiedDirection - 10) + '件' : '') + '</p>' : '') +
       '<p class="imp-act">' + (auto && ask === 'mixed'
         ? 'このまま進めるときは「この読み取り方で仕分ける」を押し、支払いか入金かは元の明細で確かめてください。列の役割が違うときは、下の「列の役割」で選び直します。'
         : '合っていれば「この読み取り方で仕分ける」を押してください。違うときは、下の「列の役割」' + (auto && (an.signGuessed || ask === 'rising') ? 'や「金額の向き」' : '') + 'で選び直します。') + '</p></div>' +
@@ -4810,7 +4999,8 @@ TG.SAMPLE = {
     o.roles = roles; o.headerIndex = an.headerIndex >= 0 ? an.headerIndex : (an.dataStart || 0) - 1;
     o.dateOrder = $('#date-order',dlg).value;
     o.startYear = $('#date-year',dlg).value;
-    var po = $('input[name="posout"]:checked', dlg); if (po) o.posIsOut = po.value === '1';
+    var po = $('input[name="posout"]:checked', dlg);
+    if (po) o.posIsOut = po.value === '1'; else delete o.posIsOut;
     var sum = $('#imp-sum', dlg);
     var proposed = TG.readText(S.ds.text,S.ds.name,S.ds.encoding,o,S.ds.source);
     var newRows = proposed.rows.concat(sum && sum.checked ? proposed.summary : []);
@@ -4835,7 +5025,7 @@ TG.SAMPLE = {
     toast('読み取り方を反映しました。' + (m.n ? movedText(m) : ''));
     }
     if (affected.length) confirmDlg('内容が変わる明細を再確認しますか？',affected.length+'件の確定を外し、メモを下書きに残します。'+affected.slice(0,12).map(function(r){
-      function describe(v){return v ? [v.date && v.date.iso || v.raw.date,v.raw.desc,v.raw.amount,v.dir==='in'?'入金':'支払い',v.notesText].filter(Boolean).join(' ／ '):'対象から外れる';}
+      function describe(v){return v ? [v.date && v.date.iso || v.raw.date,v.raw.desc,v.raw.amount,flowLabel(v),v.notesText].filter(Boolean).join(' ／ '):'対象から外れる';}
       return '<br>元行'+r.line+'　変更前 '+esc(describe(r))+' → 変更後 '+esc(describe(byLine.get(r.line)));
     }).join('')+(affected.length>12?'（先頭12件を表示）':''),'変更して再確認',apply);
     else apply();
@@ -5234,11 +5424,13 @@ TG.SAMPLE = {
     var v = left ? null : TG.verifyCsv(csv, D.rows, D.res, S.dec);
     TG.lastVerify = v;
     var outputTable = TG.parseCSV(csv.replace(/^﻿/, ''), ',');
-    var uncovered = D.rows.filter(function(r){return S.dec[r.key] && r.amount===null;});
+    var uncovered = D.rows.filter(function (row) {
+      return S.dec[row.key] && (row.amount === null || row.dir === 'unknown' || row.dir === 'carry');
+    });
     var sumB = { out: 0, inn: 0 }, sumP = { out: 0, inn: 0 };
     D.rows.forEach(function (row) {
       var d = S.dec[row.key];
-      if (!d || row.amount === null) return;
+      if (!d || row.amount === null || row.dir === 'unknown' || row.dir === 'carry') return;
       var sum = d.final === 'biz' ? sumB : sumP, flow = row.dir === 'in' ? 'inn' : 'out';
       sum[flow] = TG.addAmounts(sum[flow], row.amount);
     });
@@ -5246,7 +5438,7 @@ TG.SAMPLE = {
     var sumText = function (s) { return mixedSign ? '金額の合計 ' + TG.yen(TG.addAmounts(s.out, s.inn)) + '円' : '支払い ' + TG.yen(s.out) + '円' + (+s.inn ? '／入金 ' + TG.yen(s.inn) + '円' : ''); };
     var totals = '<div class="ex-sum"><div class="b">事業<b class="num">' + t.finalBiz + '件</b><span class="num">' + sumText(sumB) + '</span></div><div class="p">私用<b class="num">' + t.finalPvt + '件</b><span class="num">' + sumText(sumP) + '</span></div></div>' +
       (mixedSign ? '<p class="hint ex-mixed">この明細は、支払いと入金を行ごとに分けて読めていないため、支払いと入金を分けた合計は出していません。元の明細で確かめてください。</p>' : '');
-    if(uncovered.length) totals += '<section class="imp-warn">円で集計できた '+(t.done-uncovered.length)+'件／確定 '+t.done+'件。集計に含まない '+uncovered.length+'件：'+uncovered.map(function(row){return '<button class="btn link" data-act="open" data-key="'+row.key+'">元行'+row.line+' '+esc(row.raw.amount)+' '+esc(row.currency||'金額不明')+'</button>';}).join(' ')+'</section>';
+    if(uncovered.length) totals += '<section class="imp-warn">円で集計できた '+(t.done-uncovered.length)+'件／確定 '+t.done+'件。集計に含まない '+uncovered.length+'件：'+uncovered.map(function(row){return '<button class="btn link" data-act="open" data-key="'+row.key+'">元行'+row.line+' '+esc(row.raw.amount)+' '+esc(row.dir === 'unknown' || row.dir === 'carry' ? flowLabel(row) : row.currency || '金額不明')+'</button>';}).join(' ')+'</section>';
     var chk = function (ok, title, sub) { return '<li class="' + (ok ? 'ok' : 'ng') + '">' + (ok ? IC.ok : IC.ng) + '<div><b>' + title + '</b><span>' + sub + '</span></div></li>'; };
     var excluded = D.st.summary.length && !S.ds.includeSummary ? '（集計行と判断した ' + D.st.summary.length + '行は除いています。「読み取り方を見る」で含められます）' : '';
     var checks = '<ul class="checks">' +
@@ -5384,10 +5576,12 @@ TG.SAMPLE = {
     },
     'topic': function (b) {
       var id = b.getAttribute('data-t'), a = b.getAttribute('data-a');
-      var before = snapshot();
+      var before = snapshot(), counts = questionCounts();
       S.ds.questionsUsed=(S.ds.questionsUsed||0)+1;
-      S.answers[id] = a; save(true);
+      S.answers[id] = a;
       TG.recompute(); D = TG.D;
+      S.ds.lastQuestionChange = { topic: id, answer: a, before: counts, after: questionCounts(), at: Date.now() };
+      save(true);
       var m = diffMoved(before);
       render();
       toast('答えを反映しました。' + movedText(m));
@@ -5419,11 +5613,8 @@ TG.SAMPLE = {
     'ride-origin': checkRideOrigin,
     'clear-ride-ref': function () { var input = $('#ride-ref'); input.value = ''; filterRidePairs(input); input.focus(); },
     'rv-decide': function (b) { reviewDecide(b.getAttribute('data-final')); },
-    'defer-normal': function(){
-      var R=TG.RV,k=R.queue[R.pos];saveDraft();
-      S.ds.deferred=S.ds.deferred||{};S.ds.deferred[k]=true; save(true);deferReview();
-    },
-    'rv-skip': deferReview,
+    'defer-normal': function () { deferReview(true); },
+    'rv-skip': function () { deferReview(false); },
     'rv-hold-pair': deferRidePair,
     'transit-queue': openTransitGroup,
     'rv-prev': function () { var R = TG.RV; if (R.pos > 0) { R.pos--; drawReview(); } },
