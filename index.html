@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- 外部への通信をブラウザの設定で止める（明細もプロフィールも、この端末の外へ出ない）。スクリプトはこのファイルに埋め込んだもの（ハッシュが一致するもの）だけを動かす -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2R8TX3xk3PMZHGFuNo4SqIJ/bApGJbv0lr7bh9/xkDg='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-baWpt2AWn81IOmcB4brZx5D7Lh+dNbFDq9QFesDCv/0='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light">
 <meta name="description" content="副業の内容を手がかりに、カード・銀行の明細を「事業候補・私用候補・要判断」に仕分け、本人が確定してCSVに書き出す整理ツール。データはこの端末の外へ送りません。">
@@ -1554,6 +1554,34 @@ TG.balanceSign = function (out, j) {
   return plusOut > plusIn;
 };
 
+/* 金額の符号がすべて同じ明細で、残高の列が金額の分だけ増える行（up）と減る行（down）を数える。
+ * 上から古い順と新しい順のうち、合う組が多いほうを使い、同じ数なら日付の並びで決める。
+ * 合う組が2組以上で、数えた組の半分以上のときだけ答える。 */
+TG.balanceFlow = function (out, j) {
+  if (!(j >= 0)) return null;
+  var bal = out.map(function (it) {
+    var p = TG.parseAmount(String((it.cells || [])[j] || ''));
+    return p && p.ok && typeof it.amountSigned === 'number' && it.amountSigned !== 0 ? p.value : null;
+  });
+  var asc = { up: 0, down: 0 }, desc = { up: 0, down: 0 }, n = 0;
+  var count = function (side, diff, amount) {
+    if (Math.abs(diff - Math.abs(amount)) < 0.005) side.up++;
+    else if (Math.abs(diff + Math.abs(amount)) < 0.005) side.down++;
+  };
+  for (var k = 0; k + 1 < out.length; k++) {
+    if (bal[k] === null || bal[k + 1] === null) continue;
+    n++;
+    count(asc, bal[k + 1] - bal[k], out[k + 1].amountSigned);
+    count(desc, bal[k] - bal[k + 1], out[k].amountSigned);
+  }
+  var days = out.map(function (it) { return it.pd ? (it.pd.y || 0) * 10000 + it.pd.m * 100 + it.pd.d : null; }).filter(function (v) { return v !== null; });
+  var newestFirst = days.length > 1 && days[0] > days[days.length - 1];
+  var am = asc.up + asc.down, dm = desc.up + desc.down;
+  var pick = am > dm ? asc : dm > am ? desc : (newestFirst ? desc : asc);
+  var matched = pick.up + pick.down;
+  return matched >= 2 && matched * 2 >= n ? pick : null;
+};
+
 /* 表 → 明細の行（元の文字列 raw と、読み取った値） */
 TG.buildRows = function (rows, an, opts) {
   opts = opts || {};
@@ -1634,7 +1662,12 @@ TG.buildRows = function (rows, an, opts) {
     });
     posIsOut = !(nz > 0 && neg / nz >= 0.6);
     an.signNeedsReview = false;
-    var byBalance = TG.balanceSign(out, r.balance);
+    /* 金額の符号がすべて同じ明細では、返金の言葉や残高の増え方で、明細全体の向きを入れ替えない。
+     * 残高が金額の分だけ減るときは支払いと読み、増える行があるときは本人に知らせる。 */
+    var oneSign = nz > 0 && (neg === 0 || neg === nz);
+    var flow = oneSign ? TG.balanceFlow(out, r.balance) : null;
+    var byBalance = oneSign ? (flow && !flow.up ? neg === 0 : null) : TG.balanceSign(out, r.balance);
+    an.signBalance = flow && flow.up && needsSign && !directionHints.size ? (flow.down ? 'mixed' : 'rising') : null;
     if (opts.posIsOut !== undefined) {
       posIsOut = opts.posIsOut;
       an.signSource = 'manual';
@@ -1646,7 +1679,7 @@ TG.buildRows = function (rows, an, opts) {
       posIsOut = byBalance;
       an.signSource = 'balance';
       an.issues.push('金額の向きは、残高の列の増え方・減り方と金額を照らして読み取りました。');
-    } else if (refundHints.size === 1) {
+    } else if (!oneSign && refundHints.size === 1) {
       posIsOut = refundHints.has(true);
       an.signSource = 'refund';
       var refundWord = out.some(function (it) {
@@ -1655,8 +1688,11 @@ TG.buildRows = function (rows, an, opts) {
       an.issues.push('摘要・備考に' + refundWord + 'と書かれた行を入金として、金額の向きを推定しました。');
     } else {
       an.signSource = 'count';
-      if (nz) an.issues.push('金額の向きはプラス・マイナスの件数から推定しました。元の明細と見比べて変更できます。');
+      if (nz && !an.signBalance) an.issues.push('金額の向きはプラス・マイナスの件数から推定しました。元の明細と見比べて変更できます。');
     }
+    if (an.signBalance === 'mixed') an.issues.push('残高の列には、増える行と減る行があります。金額の符号がすべて同じなので、支払いと入金を行ごとに分けて読めません。入金と出金が別の列の明細があれば、そちらを読み込んでください。');
+    if (an.signBalance === 'rising') an.issues.push('残高の列は、金額の分だけ増えています。利用額の累計の列か、入金だけの明細かは、読み分けられません。');
+    if (oneSign && refundHints.size) an.issues.push('金額の符号がすべて同じなので、返金・返品と書かれた行も、ほかの行と同じ向きで表示しています。');
     if (opts.posIsOut === undefined && needsSign) {
       an.signNeedsReview = refundHints.size > 1 || directionHints.size > 1 ||
         ((an.signSource === 'direction' || an.signSource === 'balance') && refundHints.size > 0 && !refundHints.has(posIsOut));
@@ -2558,6 +2594,9 @@ TG.splitProfileText = function (text) {
 
 TG.NATURE_LABEL = { work: '仕事向けの種類', dual: '仕事と生活のどちらにも使う種類', life: '生活でよく使う種類', money: 'お金の動き' };
 
+/* 品物の名前の「カード」（SDカード・ポストカード・カードケースなど）は、カードの引き落としの手がかりにしない */
+TG.CARD_GOODS = /(?:MICROSD|SD|SIM|メモリー?|ポスト|ショップ|シヨツプ|メッセージ|メツセージ|グリーティング|バースデー|サンキュー|ギフト|プリペイド|図書|名刺|ポイント|トレーディング|単語|暗記|情報|タロット)カード|カード(?:ケース|ホルダー|リーダー|スリーブ|スタンド|ファイル|入レ|立テ|用紙|印刷)/g;
+
 /* 明細の種類を決める（言葉の重みの合計がいちばん大きいもの。同じ文字列に当たった言葉は1回だけ数える） */
 TG.detectType = function (forms, dir, opts) {
   TG.compileDict();
@@ -2569,8 +2608,9 @@ TG.detectType = function (forms, dir, opts) {
     if ((t.id === 'income' || t.id === 'salary' || t.id === 'interest') && dir !== 'in') return;
     if (t.id === 'card_bill' && dir !== 'out') return;
     var got = {}, score = 0, hits = [];
+    var compact = t.id === 'card_bill' ? forms.compact.replace(TG.CARD_GOODS, ' ') : forms.compact;
     t.kwc.forEach(function (k) {
-      var s = TG.kwMatchStr(k, forms.spaced, forms.compact);
+      var s = TG.kwMatchStr(k, forms.spaced, compact);
       if (!s) return;
       if (got[s] === undefined) { got[s] = k.w; score += k.w; if (k.label) hits.push(k.label); }
       else if (k.w > got[s]) { score += k.w - got[s]; got[s] = k.w; }
@@ -2985,6 +3025,11 @@ TG.decide = function (row, r, pp, ctx, rows, res, second) {
   }
 
   /* 3 ATM・振込・振替 */
+  if (t && t.id === 'atm' && /手数料(?!込|無料)|テスウリ[ョヨ]ウ/.test(TG.norm(row.raw.desc))) {
+    if (/振込|振リ込|フリコミ/.test(TG.norm(row.raw.desc))) TG.set(r, 'ask', 'transfer-fee', '振込などの手数料のようです', '振込などの手数料のようです。どの振込・送金にかかった手数料かを、振込の控えや前後の明細で確かめてください。');
+    else TG.set(r, 'ask', 'atm-fee', 'ATMの手数料のようです', 'ATMの利用の手数料のようです。どの引き出しや預け入れでかかった手数料かを、前後の明細で確かめてください。');
+    return true;
+  }
   if (t && t.id === 'atm') { TG.set(r, 'ask', 'atm', '現金の引き出しです（使い道は明細から分かりません）', '現金の引き出しです。使い道は明細からは分からないため、確認をお願いします。'); return true; }
   if (t && t.id === 'transfer' && /手数料|テスウリ[ョヨ]ウ/.test(TG.norm(row.raw.desc))) { TG.set(r, 'ask', 'transfer-fee', '振込などの手数料のようです', '振込などの手数料のようです。どの振込・送金にかかった手数料かを、振込の控えや前後の明細で確かめてください。'); return true; }
   if (t && t.id === 'transfer') {
@@ -3208,6 +3253,7 @@ TG.questionFor = function (row, r) {
   if (r.needsPurchaseDetails) return 'この日にこのお店で買ったものは、仕事で使うためのものでしたか？';
   if (r.rule === 'transport') return TG.TRANSPORT_REVIEW[r.transport][2];
   if (r.rule === 'purpose-conflict') return '今回の支払いは、ご自身の副業のためでしたか？';
+  if (r.rule === 'atm-fee') return 'この手数料は、仕事に関係する利用でかかりましたか？';
   if (r.rule === 'unknown' && TG.purchaseNotes(row).length) return 'この日の利用内容は、副業のためのものでしたか？';
   if (r.rule === 'material' || r.rule === 'material-mixed') return '今回の「' + TG.reasonExcerpt(r.linkSig.word) + '」は、仕事で使うために買いましたか？';
   var id = r.type ? r.type.id : 'unknown';
@@ -3267,6 +3313,8 @@ TG.classifyAll = function (rows, pp, ctx) {
     r.sigIds = used ? [used.id || 'receive'] : [];
     if (r.rule === 'transport' && ['ic','charge','purchase'].indexOf(r.transport) >= 0) r.typeLabel = { ic: 'ICの利用', charge: 'チャージ', purchase: 'ICでの買い物' }[r.transport];
     else if (r.rule === 'purpose-conflict') r.typeLabel = '支払い';
+    else if (r.rule === 'atm-fee') r.typeLabel = 'ATMの手数料';
+    else if (r.rule === 'income-deposit') r.typeLabel = '現金の預け入れ';
     else if (r.rule === 'material' || r.rule === 'material-mixed') r.typeLabel = '制作材料';
     else r.typeLabel = r.type ? (r.type.id === 'refund' && r.base ? r.base.label + 'の返金' : (r.lbl || r.type.label)) : '種類不明';
     if (row.amountBad !== undefined) r.notes.push({ kind: 'parse', text: '金額「' + TG.reasonExcerpt(row.amountBad) + '」を読み取れませんでした（書き出しは元のまま）。', short: '金額を読めません' });
@@ -4085,7 +4133,7 @@ TG.SAMPLE = {
         var notice = (sheet ? 'Excelのシート「' + sheet + '」から、' : '') + D.rows.length + '件を読み込み、仕分けました。' + (ruled ? '覚えた店から ' + ruled + '件を候補にしています。' : '');
         say(notice);
         if (sheet || ruled) toast(notice, true);
-        if (D.st.analysis.confidence !== 'high' || D.st.analysis.signNeedsReview || D.st.analysis.signGuessed) openImport(true);
+        if (D.st.analysis.confidence !== 'high' || D.st.analysis.signNeedsReview || D.st.analysis.signGuessed || (D.st.analysis.signBalance && D.st.analysis.signSource !== 'manual')) openImport(true);
         else { var h = $('#view h1'); if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); } }
       }
       if (TG.practice && !force) endPractice();
@@ -4109,6 +4157,7 @@ TG.SAMPLE = {
     if (boardFile!==S.ds.id) { boardQuery=''; boardLimit={biz:80,ask:80,pvt:80}; boardFile=S.ds.id; }
     var t = D.tally, an = D.st.analysis;
     var fmt = an.mode === 'split' ? '銀行形式（出金・入金の2列）' : (an.roles.dir >= 0 ? '金額1列・入出金の区分列を優先' : '金額1列・' + (D.st.posIsOut ? 'プラス' : 'マイナス') + 'が支払い');
+    if (an.signBalance === 'mixed') fmt = '金額1列・支払いと入金を分けて読めていません';
     return '<section class="view" aria-labelledby="h-bd">' +
       '<div class="bd-top"><div><h1 class="bd-title" id="h-bd">仕分けの結果と確認</h1>' +
       '<div class="bd-file"><span class="fn">' + esc(S.ds.name) + '</span><span>' + D.rows.length + '件</span><span>' + fmt + '</span>' +
@@ -4702,14 +4751,19 @@ TG.SAMPLE = {
       : '<div class="opt-row"><b>金額の向き：</b><label><input type="radio" name="posout" value="1"' + (D.st.posIsOut ? ' checked' : '') + '>プラスが支払い（マイナスは返金・入金）</label><label><input type="radio" name="posout" value="0"' + (!D.st.posIsOut ? ' checked' : '') + '>マイナスが支払い</label></div>';
     var issues = (src && src.notes ? src.notes : []).concat(an.issues);
     var notice = [];
+    var ask = an.signSource !== 'manual' ? an.signBalance : null;
     if (an.confidence !== 'high' && an.confidence !== 'user') notice.push('列の役割を中身から推定しました。日付・摘要・金額の列が合っているか確かめてください。');
     if (an.signNeedsReview) notice.push('支払いと入金の符号を決めきれませんでした。元の明細と見比べて、下の「金額の向き」を選んでください。');
+    else if (ask === 'mixed') notice.push('金額の符号はすべて同じですが、残高の列には増える行と減る行があります。支払いと入金を行ごとに分けて読めないため、下の「金額の向き」を切り替えても、全部の行が同じ向きになります。入金と出金が別の列の明細があれば、そちらを読み込んでください。');
+    else if (ask === 'rising') notice.push('金額の符号はすべて同じで、残高の列は金額の分だけ増えています。利用額の累計の列か、入金だけの明細かを読み分けられないため、すべての行を支払いとして読んでいます。入金だけの明細なら、下の「金額の向き」を切り替えてください。');
     else if (an.signGuessed) notice.push('金額の向きは、プラスとマイナスの行の数から推定したもので、確かではありません。元の明細と見比べて、下の「金額の向き」が合っているか確かめてください。');
     /* 先頭に、平易な要約（何列目を何として読んだか・何件を明細にしたか） */
     var summary = TG.describeReading(st, { excel: excel, includeSummary: !!S.ds.includeSummary });
     var body = '<div class="dlg-b"><div class="imp-sum" aria-labelledby="imp-sum-h"><p class="imp-h" id="imp-sum-h">次のように読みました</p><ul>' + summary.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' +
       (auto && notice.length ? '<p class="imp-warn" role="status">' + esc(notice.join(' ')) + '</p>' : '') +
-      '<p class="imp-act">合っていれば「この読み取り方で仕分ける」を押してください。違うときは、下の「列の役割」' + (auto && an.signGuessed ? 'や「金額の向き」' : '') + 'で選び直します。</p></div>' +
+      '<p class="imp-act">' + (auto && ask === 'mixed'
+        ? 'このまま進めるときは「この読み取り方で仕分ける」を押し、支払いか入金かは元の明細で確かめてください。列の役割が違うときは、下の「列の役割」で選び直します。'
+        : '合っていれば「この読み取り方で仕分ける」を押してください。違うときは、下の「列の役割」' + (auto && (an.signGuessed || ask === 'rising') ? 'や「金額の向き」' : '') + 'で選び直します。') + '</p></div>' +
       '<h3 style="font-size:14px;margin:0 0 6px">列の役割</h3><p class="lane-d" style="margin:0 0 6px">「摘要」は、店名や内容（どこで何に使ったか）が書かれた列です。</p><div class="tbl-wrap" style="max-height:260px"><table class="map-tbl"><thead><tr><th>列</th><th>役割</th><th>中身の例</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
       modeOpt +
       (st.summary.length ? '<div class="opt-row"><label><input type="checkbox" id="imp-sum"' + (S.ds.includeSummary ? ' checked' : '') + '>「合計」など、集計の行と判断した ' + st.summary.length + '行も明細として含める</label></div>' : '') +
