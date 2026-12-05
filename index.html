@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- 外部への通信をブラウザの設定で止める（明細もプロフィールも、この端末の外へ出ない）。スクリプトはこのファイルに埋め込んだもの（ハッシュが一致するもの）だけを動かす -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-pc0lsLsGBGQFiKfOsym+4htDK8ct3Y/7hlGi9HrZVLs='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-2R8TX3xk3PMZHGFuNo4SqIJ/bApGJbv0lr7bh9/xkDg='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light">
 <meta name="description" content="副業の内容を手がかりに、カード・銀行の明細を「事業候補・私用候補・要判断」に仕分け、本人が確定してCSVに書き出す整理ツール。データはこの端末の外へ送りません。">
@@ -802,6 +802,7 @@ TG.WORK_WORDS = [
   { w: '打ち合わせ', activity: 'meeting' }, { w: '打合せ', activity: 'meeting' },
   { w: '商談', activity: 'meeting' },
   { w: '仕入', activity: 'goods' },
+  { w: '教室用', activity: 'lesson' }, { w: 'レッスン用', activity: 'lesson' }, { w: '講座用', activity: 'lesson' },
   { w: '業務用', activity: null }, { w: '仕事用', activity: null }, { w: '事務所', activity: null }, { w: '納品', activity: null }
 ];
 /* 「業務スーパー」のように、仕事の言葉を含むが店名にすぎないもの */
@@ -864,9 +865,11 @@ TG.SIGNALS = [
   { id: 'app_dev', label: 'アプリ・開発', group: 'work', kw: ['アプリ', '開発', 'プログラミング', 'エンジニア'], related: ['dev_service', 'tech_books', 'cloud_server', 'software'] },
   { id: 'shipping', label: '発送・郵送', group: 'work', kw: ['発送', '郵送', '梱包', '配送', '出荷'], direct: ['postal'] },
   { id: 'goods', label: '材料・仕入れ', group: 'work', kw: ['材料', '仕入', 'ハンドメイド', '手芸', '物販', 'せどり'], related: ['postal', 'ec', 'home_center', 'daily_goods'], activity: 'goods' },
+  /* 教室・レッスンを開く人（受講する側の「教室に通う」は含めない）。「教室用」などの仕事の言葉と照らすためだけに使う */
+  { id: 'lesson', label: '教室・レッスン', group: 'work', kw: [[function (s) { var m = /(?:教室|レッスン|講座|ワークショップ)(?:ヲ|デ)?(?:開|運営|主宰|主催|行ッ|行イ|行ウ|提供)|講師|教エ/.exec(s); return m ? m.index : -1; }]], activity: 'lesson' },
   { id: 'food_work', label: '食・料理の仕事', group: 'work', kw: ['料理', 'レシピ', '食材', 'グルメ', '食レポ', '飲食店'], direct: ['grocery', 'restaurant', 'cafe', 'bakery'] },
   { id: 'movie_work', label: '映画・エンタメの仕事', group: 'work', kw: ['映画', '鑑賞', 'エンタメ'], direct: ['cinema', 'leisure'] },
-  { id: 'fitness_work', label: '運動の仕事', group: 'work', kw: ['トレーナー', 'インストラクター', 'ヨガ講師', 'フィットネス'], direct: ['fitness'] },
+  { id: 'fitness_work', label: '運動の仕事', group: 'work', kw: ['トレーナー', 'インストラクター', 'ヨガ講師', 'フィットネス', [function (s) { var m = /(?:ヨガ|ピラティス)(?:ノ)?(?:レッスン|教室|クラス)(?:ヲ|デ)?(?:開|運営|主宰|主催|行ッ|行イ|行ウ|提供|担当)|(?:ヨガ|ピラティス)ヲ教エ/.exec(s); return m ? m.index : -1; }]], direct: ['fitness'] },
   { id: 'beauty_work', label: '美容の仕事', group: 'work', kw: ['美容', 'ヘアメイク', 'ネイリスト', 'コスメ'], direct: ['beauty', 'drugstore'] },
   { id: 'pet_work', label: 'ペットの仕事', group: 'work', kw: ['ペット', 'トリマー'], direct: ['pet', 'vet'] },
   { id: 'kids_work', label: '子ども向けの仕事', group: 'work', kw: ['育児', '子育て', '保育', '知育'], direct: ['baby', 'toys'] },
@@ -1048,6 +1051,10 @@ TG.readingOf = function (word) {
   return changed ? out : null;
 };
 
+/* 小さいカナを大きいカナにした形（銀行の半角カナの「ｷﾕｳﾖ」「ｸﾚｼﾞﾂﾄ」の書き方に合わせる） */
+TG.SMALL_KANA = { 'ァ': 'ア', 'ィ': 'イ', 'ゥ': 'ウ', 'ェ': 'エ', 'ォ': 'オ', 'ッ': 'ツ', 'ャ': 'ヤ', 'ュ': 'ユ', 'ョ': 'ヨ', 'ヮ': 'ワ', 'ヵ': 'カ', 'ヶ': 'ケ' };
+TG.bigKana = function (s) { return s.replace(/[ァィゥェォッャュョヮヵヶ]/g, function (c) { return TG.SMALL_KANA[c]; }); };
+
 /* 辞書の言葉を照合できる形にする
  *   文字列     → 正規化した形（＋カナ表記）を compact な本文の中から探す
  *   'word'     → 英字の単語として探す（「AI」が「MAIL」に当たらないように）
@@ -1067,6 +1074,8 @@ TG.compileKw = function (list) {
     var subs = [TG.compact(n)];
     var r = TG.readingOf(p);
     if (r) { var rc = TG.compact(TG.norm(r)); if (rc.length >= 3 && subs.indexOf(rc) < 0) subs.push(rc); }
+    /* 小さいカナを大きく書いた形でも探す（本文の正規化は変えず、言葉の形を足すだけ） */
+    subs.slice().forEach(function (s) { var b = TG.bigKana(s); if (b !== s && b.length >= 3 && subs.indexOf(b) < 0) subs.push(b); });
     out.push({ subs: subs, w: w, key: 's:' + subs[0], label: p });
   });
   return out;
@@ -1396,6 +1405,12 @@ TG.analyzeTable = function (rows, source) {
       roles.desc = bestJ;
     }
   }
+  /* 「お支払区分」（1回払い・分割など）のように、支払い・入金を示す言葉が1行もない区分の列は、支払いか入金かの区分として使わない */
+  if (roles.dir >= 0 && !data.some(function (r) { return TG.directionLabel((r || [])[roles.dir] || ''); })) {
+    var dirSample = (data.map(function (r) { return String((r || [])[roles.dir] || '').trim(); }).filter(Boolean)[0] || '').slice(0, 12);
+    issues.push((headerIndex >= 0 && header0[roles.dir] ? '「' + TG.readable(String(header0[roles.dir])).trim() + '」の列' : (roles.dir + 1) + '列目') + (dirSample ? '（「' + dirSample + '」など）' : '') + 'には、支払いか入金かを示す言葉がないため、区分の列としては使っていません。');
+    roles.dir = -1;
+  }
   /* 見出しがないとき：日付の読める最初の行より前は、明細の前の説明の行（会員情報など）として読み飛ばす */
   var dataStart = headerIndex + 1;
   if (headerIndex < 0 && roles.date >= 0) {
@@ -1513,7 +1528,30 @@ TG.directionLabel = function (value) {
 TG.hasRefundMarker = function (row) {
   var text = TG.readable(row.raw.desc + ' ' + row.notesText);
   if (/手数料|違約金|キャンセル料|取消料|予定|申請|保留|依頼|照会|不可|対象外|未返金|返金\s*(?:なし|せず|しない)|未了|見込|待ち|\b(?:FEES?|PENDING|REQUEST(?:ED)?|NO|NON)\b/i.test(text)) return false;
-  return /(?:返金|払い?戻し?|ヘンキン|ハライモドシ)(?:済み?)?(?=$|[\s、。・,/／:：()（）「」【】\[\]-])|\bREFUND(?:ED)?\b/i.test(text);
+  return /(?:返金|返品|払い?戻し?|ヘンキン|ハライモドシ)(?:済み?)?(?=$|[\s、。・,/／:：()（）「」【】\[\]-])|\bREFUND(?:ED)?\b/i.test(text);
+};
+
+/* 残高の列から、金額1列の向きを読む。隣り合う2行の残高の差が、その行の金額と同じならプラスが入金、符号が逆ならプラスが支払い。
+ * 上から古い順（下の行の金額で残高が変わる）と新しい順（上の行の金額で変わる）の両方を数え、
+ * 合う組が2組以上・数えた組の半分以上・逆の向きの2倍を超えるときだけ答える（プラスが支払いなら true）。決められなければ null。 */
+TG.balanceSign = function (out, j) {
+  if (!(j >= 0)) return null;
+  var bal = out.map(function (it) {
+    var p = TG.parseAmount(String((it.cells || [])[j] || ''));
+    return p && p.ok && typeof it.amountSigned === 'number' && it.amountSigned !== 0 ? p.value : null;
+  });
+  var same = function (x, y) { return Math.abs(x - y) < 0.005; };
+  var n = 0, ascIn = 0, ascOut = 0, descIn = 0, descOut = 0;
+  for (var k = 0; k + 1 < out.length; k++) {
+    if (bal[k] === null || bal[k + 1] === null) continue;
+    n++;
+    var d = bal[k + 1] - bal[k];
+    if (same(d, out[k + 1].amountSigned)) ascIn++; else if (same(d, -out[k + 1].amountSigned)) ascOut++;
+    if (same(-d, out[k].amountSigned)) descIn++; else if (same(-d, -out[k].amountSigned)) descOut++;
+  }
+  var plusIn = Math.max(ascIn, descIn), plusOut = Math.max(ascOut, descOut), best = Math.max(plusIn, plusOut);
+  if (best < 2 || best * 2 < n || best <= 2 * Math.min(plusIn, plusOut)) return null;
+  return plusOut > plusIn;
 };
 
 /* 表 → 明細の行（元の文字列 raw と、読み取った値） */
@@ -1596,6 +1634,7 @@ TG.buildRows = function (rows, an, opts) {
     });
     posIsOut = !(nz > 0 && neg / nz >= 0.6);
     an.signNeedsReview = false;
+    var byBalance = TG.balanceSign(out, r.balance);
     if (opts.posIsOut !== undefined) {
       posIsOut = opts.posIsOut;
       an.signSource = 'manual';
@@ -1603,19 +1642,28 @@ TG.buildRows = function (rows, an, opts) {
       if (directionHints.size === 1) posIsOut = directionHints.has(true);
       an.signSource = 'direction';
       an.issues.push('入出金の区分が書かれた行は、その区分を使います。');
+    } else if (byBalance !== null) {
+      posIsOut = byBalance;
+      an.signSource = 'balance';
+      an.issues.push('金額の向きは、残高の列の増え方・減り方と金額を照らして読み取りました。');
     } else if (refundHints.size === 1) {
       posIsOut = refundHints.has(true);
       an.signSource = 'refund';
-      an.issues.push('摘要・備考に返金と書かれた行を入金として、金額の向きを推定しました。');
+      var refundWord = out.some(function (it) {
+        return !TG.directionLabel(it.dirText) && TG.hasRefundMarker(it) && /返金|払い?戻|ヘンキン|ハライモドシ|REFUND/i.test(TG.readable(it.raw.desc + ' ' + it.notesText));
+      }) ? '返金' : '返品';
+      an.issues.push('摘要・備考に' + refundWord + 'と書かれた行を入金として、金額の向きを推定しました。');
     } else {
       an.signSource = 'count';
       if (nz) an.issues.push('金額の向きはプラス・マイナスの件数から推定しました。元の明細と見比べて変更できます。');
     }
     if (opts.posIsOut === undefined && needsSign) {
       an.signNeedsReview = refundHints.size > 1 || directionHints.size > 1 ||
-        (an.signSource === 'direction' && refundHints.size > 0 && !refundHints.has(posIsOut));
+        ((an.signSource === 'direction' || an.signSource === 'balance') && refundHints.size > 0 && !refundHints.has(posIsOut));
       if (an.signNeedsReview) an.issues.push('入出金区分や返金の記載から、すべての行に共通する金額の向きを決められません。支払い・入金の表示を確認してください。');
     }
+    /* 件数だけで向きを決め、プラスとマイナスの両方がある明細は、本人に確かめてもらう（読み取り方の画面を開く） */
+    an.signGuessed = an.signSource === 'count' && needsSign && neg > 0 && neg < nz;
     out.forEach(function (it) {
       if (typeof it.amountSigned === 'number') it.dir = (it.amountSigned >= 0) === posIsOut ? 'out' : 'in';
       else it.dir = 'out';
@@ -2171,8 +2219,10 @@ TG.extractPayers = function (unit) {
   if (!/(受け取|受取|振込|振り込|入金|支払われ|もらう|貰う|入る)/.test(unit)) return out;
   var re = /([^\s、。,，「」（）()]+?)から/g, m;
   while ((m = re.exec(unit))) {
-    var w = m[1].split(/[はをがにでのとも]/).pop();
-    if (w && w.length >= 2 && !/^(月|毎月|年|平日|週末|自宅)$/.test(w)) out.push(w);
+    /* 「AとBから」「A・Bから」は、並べた名前をどれも受け取り元にする */
+    m[1].split(/[はをがにでのも]/).pop().split(/[と・]/).forEach(function (w) {
+      if (w && w.length >= 2 && !/^(月|毎月|年|平日|週末|自宅)$/.test(w)) out.push(w);
+    });
   }
   return out;
 };
@@ -2326,6 +2376,22 @@ TG.toolNames = function (tools) {
   return names;
 };
 
+/* 支払い（振込・送金）について書いた文。振込の摘要の言葉と照らすためだけに使う（受け取りの文は含めない） */
+TG.payNotes = function (profile) {
+  var out = [];
+  ['job', 'tools', 'places', 'other'].forEach(function (f) {
+    String((profile || {})[f] || '').split(/[。！？!?\r\n]+/).forEach(function (line) {
+      var q = line.trim();
+      if (!q || !/振込|振り込|送金/.test(q) || !/払|振り込[むみん]|振込[むみん]|送金[しす]/.test(q) || /受け取|受取|入金/.test(q)) return;
+      out.push({ field: f, fieldName: TG.FIELD_NAME[f], quote: q, form: TG.compact(TG.norm(q)) });
+    });
+  });
+  return out;
+};
+
+/* 「お客様の自宅」など、ほかの人の自宅の文からは「自宅で作業」の手がかりを取らない */
+TG.OTHERS_HOME = /(?:お客様|お客さま|お客さん|顧客|依頼者|依頼主|生徒|利用者|先方|相手)(?:の|宅の)?(?:ご)?自宅/g;
+
 TG.parseProfile = function (profile, answers) {
   TG.compileDict();
   profile = profile || {}; answers = answers || {};
@@ -2333,6 +2399,8 @@ TG.parseProfile = function (profile, answers) {
   ['job', 'tools', 'places', 'other'].forEach(function (f) {
     TG.quoteUnits(profile[f]).forEach(function (unit) {
       var forms = TG.textForms(unit), here = [];
+      /* 「お客様の自宅」など、ほかの人の自宅は「自宅で作業」の手がかりにしない */
+      var ownForms = unit.search(TG.OTHERS_HOME) >= 0 ? TG.textForms(unit.replace(TG.OTHERS_HOME, '')) : forms;
       var salesClauses = TG.splitTop(unit, '、,，').filter(function (clause) {
         return /(販売|出品|受注|売上|売り上げ|売って|売る|報酬|収益|収入|受け取|受取|振込|振り込|入金|支払われ|稼ぐ|稼いで)/.test(clause);
       }).map(TG.textForms);
@@ -2340,7 +2408,8 @@ TG.parseProfile = function (profile, answers) {
         var first = null;
         for (var i = 0; i < s.kwc.length; i++) {
           var k = s.kwc[i];
-          if (TG.kwHit(k, forms.spaced, forms.compact) < 0) continue;
+          var hitForms = s.id === 'home_office' ? ownForms : forms;
+          if (TG.kwHit(k, hitForms.spaced, hitForms.compact) < 0) continue;
           var word = k.label || s.label, neg = TG.isNegatedAt(unit, k);
           var evidence = { id: s.id, label: s.label, group: s.group, field: f, fieldName: TG.FIELD_NAME[f], quote: unit, short: TG.quoteShort(unit, word), neg: neg, via: 'text', word: word };
           if (!first || (first.neg && !neg)) first = evidence;
@@ -2409,7 +2478,7 @@ TG.parseProfile = function (profile, answers) {
   var receive = pick(['receive']) || (payers[0] ? { quote: payers[0].quote, fieldName: payers[0].fieldName } : null) || pick(['app_store', 'platform']);
   var empty = !['job', 'tools', 'places', 'other'].some(function (f) { return String(profile[f] || '').trim(); });
   var materials = TG.materialSignals(profile);
-  return { sigs: sigs.concat(materials), materials: materials, toolNames: TG.toolNames(profile.tools), byType: byType, payers: payerForms, activities: activities, receive: receive, empty: empty };
+  return { sigs: sigs.concat(materials), materials: materials, toolNames: TG.toolNames(profile.tools), placeNames: TG.toolNames(profile.places), payNotes: TG.payNotes(profile), byType: byType, payers: payerForms, activities: activities, receive: receive, empty: empty };
 };
 
 /* 明細の種類に対する、プロフィールのつながり（直接 > 否定 > 関係しうる > なし） */
@@ -2496,6 +2565,7 @@ TG.detectType = function (forms, dir, opts) {
   var best = null;
   TG.TYPES.forEach(function (t) {
     if (opts.noMoney && t.nature === 'money') return;
+    if (opts.skip && opts.skip === t.id) return;
     if ((t.id === 'income' || t.id === 'salary' || t.id === 'interest') && dir !== 'in') return;
     if (t.id === 'card_bill' && dir !== 'out') return;
     var got = {}, score = 0, hits = [];
@@ -2523,6 +2593,58 @@ TG.Q = function (sig) {
   if (!sig) return '';
   if (sig.via === 'answer') return '追加の質問への答え（' + sig.quote + '）';
   return sig.fieldName + '「' + TG.reasonExcerpt(sig.quote) + '」';
+};
+TG.INCOME_METHODS = [
+  { word: '振込', desc: /振込|振り込|フリコミ/, profile: /振込|振り込/ },
+  { word: '振替', desc: /振替|フリカエ/, profile: /振替/ },
+  { word: '送金', desc: /送金/, profile: /送金/ }
+];
+/* 入金の摘要か元明細の補足に「チャージ」があれば、書かれていた場所（摘要／元明細の補足）を返す。
+ * QR決済・電子マネーの残高へのチャージは、自分の口座やカードから移したお金のことが多い。 */
+TG.CHARGE_WORD = /チ[ャヤ]ージ/;
+TG.chargeIn = function (row) {
+  if (TG.CHARGE_WORD.test(TG.norm(row.raw.desc || ''))) return '摘要';
+  if (TG.CHARGE_WORD.test(TG.norm(row.notesText || ''))) return '元明細の補足';
+  return null;
+};
+/* 現金の預け入れ。自分の手元の現金を預けたもので、受け取り元からの入金とは限らない */
+TG.DEPOSIT_WORD = /預入|預ケ入レ|アズケイレ|アズケ入レ|現金入金|ゲンキンニ[ユュ]ウキン|ATM ?入金|ATM ?ニ[ユュ]ウキン/;
+/* 「オイル専門店」「画材の店」のように、使うものの品名のあとに店を表す言葉だけが続く摘要の言葉から、その品名を返す */
+TG.SHOP_TAIL = /^の?(?:専門店|ショップ|ストア|SHOP|STORE|商店|販売店|店|屋|堂)$/i;
+TG.toolInShopWord = function (word, names) {
+  var hit = null;
+  (names || []).forEach(function (t) { if (!hit && word.length > t.length && word.indexOf(t) === 0 && TG.SHOP_TAIL.test(word.slice(t.length))) hit = t; });
+  return hit;
+};
+/* 支払いの摘要の言葉のうち、プロフィールの「使うもの」と同じ品名（言葉として完全に一致するものと、品名＋「専門店」「の店」など） */
+TG.toolWordIn = function (row, pp) {
+  if (row.dir !== 'out' || !pp.toolNames || !pp.toolNames.size) return null;
+  var words = TG.readable(row.raw.desc).split(/[^\p{L}\p{N}ー-]+/u);
+  return words.find(function (w) { return pp.toolNames.has(w); }) ||
+    words.map(function (w) { return TG.toolInShopWord(w, pp.toolNames); }).filter(Boolean)[0] || null;
+};
+/* 振込・振替の摘要から、振込・振替・送金の言葉を除いた残り（相手の名前など）。数字・記号や窓口の言葉だけなら null */
+TG.transferParty = function (row) {
+  var rest = TG.readable(row.raw.desc).replace(/(?:口座|自動|コウザ|ジドウ)?(?:振込|振替|送金|フリコミ|フリカエ|ソウキン)/g, ' ').replace(/\s+/g, ' ').trim();
+  if (rest.length < 2 || !/\p{L}/u.test(rest) || /^(?:ATM|IB|WEB|ネット|インターネット|モバイル|窓口|テレホン|手数料)$/i.test(rest)) return null;
+  return TG.origSpan(row.raw.desc, TG.compact(TG.norm(rest))) || rest;
+};
+/* 振込の摘要の言葉（カタカナ3字以上・漢字2字以上・英字3字以上）が、プロフィールの支払いの文にもあるか */
+TG.payNoteFor = function (party, pp) {
+  if (!party || !pp.payNotes || !pp.payNotes.length) return null;
+  var words = (TG.readable(party).match(/[ァ-ヺー]{3,}|[一-龯]{2,}|[A-Za-z]{3,}/g) || []).filter(function (w) {
+    return !/^(?:株式会社|有限会社|合同会社|委員会|実行委員会|事務局|協会|組合|銀行|信用金庫|支店|本店|手数料)$/.test(w);
+  });
+  for (var i = 0; i < words.length; i++) {
+    var f = TG.compact(TG.norm(words[i]));
+    for (var j = 0; j < pp.payNotes.length; j++) if (pp.payNotes[j].form.indexOf(f) >= 0) return { word: words[i], note: pp.payNotes[j] };
+  }
+  return null;
+};
+TG.incomeMethod = function (row, pp) {
+  if (!pp.receive || !pp.receive.quote || pp.receive.via === 'answer') return null;
+  var desc = TG.norm(row.raw.desc), quote = TG.norm(pp.receive.quote);
+  return TG.INCOME_METHODS.filter(function (m) { return m.desc.test(desc) && m.profile.test(quote); })[0] || null;
 };
 TG.QQ = function (sig) { return sig ? (sig.via === 'answer' ? '追加の質問への答え（' + sig.quote + '）' : '「' + TG.reasonExcerpt(sig.quote) + '」') : ''; };
 /* 追加の質問の答えか */
@@ -2561,6 +2683,16 @@ TG.prepRow = function (row) {
   if (noteText && det.type && det.type.nature !== 'money' && det.type.id !== 'transit' && det.type.id !== 'taxi') {
     var fromDesc = TG.detectType(TG.textForms(row.raw.desc), row.dir);
     if (fromDesc.type && (fromDesc.type.id === 'transit' || fromDesc.type.id === 'taxi')) det = fromDesc;
+  }
+  /* 口座振替・自動振替（支払い）は引き落としの方法。摘要から料金の種類（電気・電話・回線・カードなど）が読めるときは、その種類で読む */
+  if (row.dir === 'out' && det.type && det.type.id === 'transfer') {
+    var dn = TG.norm(row.raw.desc);
+    if (/振替|フリカエ/.test(dn) && !/振込|振り込|フリコミ|送金/.test(dn)) {
+      /* 「口座振替」「自動振替」の言葉は除いて読む（半角カナの「ｺｳｻﾞ」を「講座」と読まないため） */
+      var rest = dn.replace(/(?:口座|コウザ|自動|ジドウ)?(?:振替|フリカエ)/g, ' ');
+      var billed = TG.detectType(TG.textForms(rest + ' ' + noteText), row.dir, { skip: 'transfer' });
+      if (billed.type) det = billed;
+    }
   }
   var base = (det.type && det.type.nature === 'money') ? TG.detectType(forms, row.dir, { noMoney: true }) : det;
   /* 「デジタル書籍 配信 テクノ書院」のように、本の種類＋技術系の言葉から技術書とみたときは、そう読んだことを名前に残す */
@@ -2789,10 +2921,14 @@ TG.decide = function (row, r, pp, ctx, rows, res, second) {
       }
       if (orig >= 0) {
         var o = rows[orig], or = res[orig];
-        r.refOf = orig; or.refundedBy = (or.refundedBy || []).concat([row.idx]);
-        or.notes.push({ kind: 'refunded', text: (row.date ? row.date.label : TG.reasonExcerpt(row.raw.date)) + 'に ' + TG.yen(row.amount) + '円の返金があります。', short: '返金あり' });
+        /* 同じ日・同じ店・同じ金額の支払いが複数あるときは、どれの返金かを決めつけず、候補の行をすべて示す */
+        var twins = (or.dupLines && or.dupLines.length > 1 && or.dup) ? [orig].concat(or.dup) : [orig];
+        var twinLines = twins.length > 1 ? '元明細の' + TG.lineList(or.dupLines) : '';
+        r.refOf = orig; if (twins.length > 1) r.refTwins = twins;
+        var refundNote = (row.date ? row.date.label : TG.reasonExcerpt(row.raw.date)) + 'に ' + TG.yen(row.amount) + '円の返金があります' + (twins.length > 1 ? '（同じ日・同じ金額の' + twinLines + 'のどれの返金かは、明細からは分かりません）。' : '。');
+        twins.forEach(function (j) { res[j].refundedBy = (res[j].refundedBy || []).concat([row.idx]); res[j].notes.push({ kind: 'refunded', text: refundNote, short: '返金あり' }); });
         var ol = o.date ? o.date.label : TG.reasonExcerpt(o.raw.date), originalDesc = TG.reasonExcerpt(o.raw.desc);
-        TG.set(r, or.cat, 'refund', ol + '「' + originalDesc + '」の返金のようです', ol + 'の「' + originalDesc + '」（' + TG.yen(o.amount) + '円）と同じ店の' + (isRefund ? '返金' : '入金（マイナスの金額）') + 'のようです。元の明細と同じ「' + TG.CAT[or.cat].label + '」にしています。確定するときは、元の明細と同じ区分にそろえると整理が分かりやすくなります。');
+        TG.set(r, or.cat, 'refund', ol + '「' + originalDesc + '」の返金のようです', ol + 'の「' + originalDesc + '」（' + TG.yen(o.amount) + '円）と同じ店の返金のようです' + (isRefund ? '' : '（摘要に返金の言葉はなく、' + (/^[-(△▲]/.test(TG.norm(row.raw.amount)) ? 'マイナスの金額' : '入金の金額') + 'から読み取りました）') + '。' + (twins.length > 1 ? '同じ日・同じ金額の支払いが' + twinLines + 'にあり、どれの返金かは明細からは分かりません。' : '') + '元の明細と同じ「' + TG.CAT[or.cat].label + '」にしています。確定するときは、' + (twins.length > 1 ? '返金された支払いと' : '元の明細と') + '同じ区分にそろえると整理が分かりやすくなります。');
         r.pro = or.pro.slice(); r.con = or.con.slice(); r.facts = or.facts.slice();
         return true;
       }
@@ -2810,10 +2946,33 @@ TG.decide = function (row, r, pp, ctx, rows, res, second) {
       }
     }
     if (row.dir === 'in') {
+      /* チャージは、受け取り元と照らさない */
+      var chargeAt = TG.chargeIn(row);
+      if (chargeAt) {
+        TG.set(r, 'ask', 'income-charge', 'チャージ（残高への入金）のようです', '入金です。' + chargeAt + 'の「チャージ」から、残高へのチャージのようです。自分の銀行口座やカードから移したお金か、売上などの受け取りかを、チャージ元の明細で確かめてください。');
+        r.facts.push('チャージ（残高への入金）');
+        return true;
+      }
+      /* 現金の預け入れも、受け取り元と照らさない */
+      var deposit = TG.norm(row.raw.desc).match(TG.DEPOSIT_WORD);
+      if (deposit) {
+        var depositWord = TG.origSpan(row.raw.desc, TG.compact(deposit[0])) || deposit[0];
+        var cashReceive = pp.receive && pp.receive.via !== 'answer' && /現金/.test(pp.receive.quote || '');
+        TG.set(r, 'ask', 'income-deposit', '現金の預け入れのようです', '入金です。摘要の「' + TG.reasonExcerpt(depositWord) + '」から、現金の預け入れのようです。' + (cashReceive ? 'プロフィールの受け取り方（' + TG.QQ(pp.receive) + '）から、受け取った売上などを預けた可能性もあります。' : '') + '預けた現金が何のお金かを、手元の記録で確かめてください。');
+        r.facts.push('現金の預け入れ');
+        return true;
+      }
       var weak = pp.payers.filter(function (p) { return p.strength === 'weak' && present(p); })[0];
       if (weak) {
         TG.set(r, 'ask', 'income-partial', '受け取りの言葉は一致、受け取り元は一致しません', '入金です。摘要の「' + TG.reasonExcerpt(TG.origSpan(row.raw.desc, weak.form) || weak.word) + '」がプロフィールの' + TG.Q(weak.src) + 'と言葉は一致しますが、受け取り元が一致しないため、心当たりを確認してください。');
         r.pro.push('受け取りの言葉の一致：「' + TG.reasonExcerpt(weak.word) + '」'); r.facts.push('受け取り元が一致しない'); return true;
+      }
+      var method = TG.incomeMethod(row, pp);
+      if (method) {
+        var named = pp.payers.some(function (p) { return p.strength === 'strong'; });
+        TG.set(r, 'ask', 'income-method', '受け取り方は同じ、受け取り元は確認が必要です', '入金です。摘要の「' + method.word + '」は、プロフィールの受け取り方（' + TG.QQ(pp.receive) + '）と同じですが、' + (named ? '摘要の名前がプロフィールに書いた受け取り元と一致しない' : '受け取り元はプロフィールに書かれていない') + 'ため、心当たりを確認してください。');
+        r.pro.push('受け取り方の一致：「' + method.word + '」'); r.facts.push('受け取り元は未確認');
+        return true;
       }
       if (pp.receive) {
         TG.set(r, 'ask', 'income-unmatched', '入金です。プロフィールの受け取り方と一致しません', '入金です。プロフィールの受け取り方（' + TG.QQ(pp.receive) + '）とは一致しないため、心当たりを確認してください。');
@@ -2827,7 +2986,21 @@ TG.decide = function (row, r, pp, ctx, rows, res, second) {
 
   /* 3 ATM・振込・振替 */
   if (t && t.id === 'atm') { TG.set(r, 'ask', 'atm', '現金の引き出しです（使い道は明細から分かりません）', '現金の引き出しです。使い道は明細からは分からないため、確認をお願いします。'); return true; }
-  if (t && t.id === 'transfer') { TG.set(r, 'ask', 'transfer', '振込・振替です（相手や目的は明細から分かりません）', '振込・振替です。相手や目的は明細からは分からないため、確認をお願いします。'); return true; }
+  if (t && t.id === 'transfer' && /手数料|テスウリ[ョヨ]ウ/.test(TG.norm(row.raw.desc))) { TG.set(r, 'ask', 'transfer-fee', '振込などの手数料のようです', '振込などの手数料のようです。どの振込・送金にかかった手数料かを、振込の控えや前後の明細で確かめてください。'); return true; }
+  if (t && t.id === 'transfer') {
+    /* 摘要に相手の名前などがあれば、その文字を示す。プロフィールの支払いの文にも同じ言葉があれば、その文を引く */
+    var party = row.dir === 'out' ? TG.transferParty(row) : null, payHit = TG.payNoteFor(party, pp);
+    if (payHit) {
+      var payQuote = 'プロフィールの' + payHit.note.fieldName + '「' + TG.reasonExcerpt(payHit.note.quote) + '」';
+      TG.set(r, 'ask', 'transfer', '振込・振替です（プロフィールの支払いの記述に同じ言葉があります）', '振込・振替です。摘要の「' + TG.reasonExcerpt(party) + '」の「' + TG.reasonExcerpt(payHit.word) + '」は、' + payQuote + 'にもあります。今回の振込の目的を、振込の控えなどで確かめてください。');
+      r.pro.push(payQuote);
+    } else if (party) {
+      TG.set(r, 'ask', 'transfer', '振込・振替です（目的は明細から分かりません）', '振込・振替です。摘要には「' + TG.reasonExcerpt(party) + '」とありますが、目的は明細からは分からないため、振込の控えなどで確認をお願いします。');
+    } else {
+      TG.set(r, 'ask', 'transfer', '振込・振替です（相手や目的は明細から分かりません）', '振込・振替です。相手や目的は明細からは分からないため、確認をお願いします。');
+    }
+    return true;
+  }
   if (t && t.id === 'card_bill') { TG.set(r, 'ask', 'card_bill', 'カードの引き落としのようです（中身はカードの明細にあります）', 'クレジットカードの利用代金の引き落としのようです。中身の支払いはカードの明細に1件ずつ載っているため、カードの明細も読み込む場合は、どちらで整理するかを決めておくと二重に数えずに済みます。'); return true; }
   if (t && t.nature === 'money') { TG.set(r, 'ask', 'money', t.label + 'です', t.label + 'のようです。確認をお願いします。'); return true; }
 
@@ -2909,11 +3082,20 @@ TG.decideTable = function (row, r, pp, desc) {
   if (!t) {
     TG.set(r, 'ask', 'unknown', '今回の利用目的を確認', '摘要「' + TG.reasonExcerpt(desc) + '」からは、仕事用か私用かを特定できません。利用日の予約や領収書を手がかりにしてください。');
     var words = TG.readable(desc).split(/[^\p{L}\p{N}ー-]+/u);
-    var match = row.dir === 'out' && !TG.PERSONAL_MATERIAL_USE.test(desc) && words.find(function (word) { return pp.toolNames.has(word); });
-    if (match) {
-      var clue = '摘要の「' + TG.reasonExcerpt(match) + '」は、プロフィールの「使うもの」にもあります';
+    var match = null, place = null;
+    if (row.dir === 'out' && !TG.PERSONAL_MATERIAL_USE.test(desc)) {
+      match = words.find(function (word) { return pp.toolNames.has(word); }) || null;
+      // 「オイル専門店」「画材の店」のように、品名のあとに店を表す言葉だけが続くときは、その品名を手がかりにする
+      if (!match) match = words.map(function (word) { return TG.toolInShopWord(word, pp.toolNames); }).filter(Boolean)[0] || null;
+      /* 作業場所の列挙と同じ言葉（例：「レンタルスタジオ」）。使うものが見つからないときだけ */
+      if (!match && pp.placeNames) place = words.find(function (word) { return pp.placeNames.has(word); }) || null;
+    }
+    if (match || place) {
+      var clue = '摘要の「' + TG.reasonExcerpt(match || place) + '」は、プロフィールの「' + (place ? '作業場所' : '使うもの') + '」にもあります';
       r.pro.push(clue);
-      r.long = clue + '。今回の用途は名称だけでは決まりません。利用日の予約や領収書と照らして選んでください。';
+      r.long = clue + '。' + (place
+        ? '予約の控えや利用記録で利用日と利用目的を見て、今回の利用が仕事のためか自分のためかを確かめてください。'
+        : '今回の用途は名称だけでは決まりません。利用日の予約や領収書と照らして選んでください。');
     }
     return true;
   }
@@ -2939,6 +3121,11 @@ TG.decideTable = function (row, r, pp, desc) {
       var gap = r.lbl ? '専門書かどうかは明細の表記からの推定です。仕事の資料として買った本か、確かめてください。' : '仕事で使ったかは、明細だけでは分かりません。';
       TG.set(r, 'ask', 'table', s.label + 'に関連。今回の用途は不明', profile + readType + gap);
       r.pro.push(TG.NATURE_LABEL.work + '：' + lbl); r.pro.push('関係しそうな記述：' + TG.Q(s)); r.facts.push('この支払いをその仕事で使ったかは、明細から分かりません');
+    } else if (TG.toolWordIn(row, pp)) {
+      /* つながりの記載はないが、摘要にプロフィールの「使うもの」と同じ品名がある */
+      var workClue = '摘要の「' + TG.reasonExcerpt(TG.toolWordIn(row, pp)) + '」は、プロフィールの「使うもの」にもあります';
+      TG.set(r, 'ask', 'table', '摘要の品名がプロフィールの使うものにあります。今回の用途を確認', readType + workClue + '。仕事で使ったかは、明細だけでは分かりません。');
+      r.pro.push(workClue); r.pro.push(TG.NATURE_LABEL.work + '：' + lbl);
     } else {
       TG.set(r, 'ask', 'table', '仕事とのつながりを確認', readType + 'プロフィールには、副業で使っているかの記載がありません。');
       r.pro.push(TG.NATURE_LABEL.work + '：' + lbl); r.facts.push('プロフィールに関係する記述がない');
@@ -2952,6 +3139,11 @@ TG.decideTable = function (row, r, pp, desc) {
     } else if (L.link === 'related') {
       TG.set(r, 'ask', 'table', s.label + 'に関連。今回の用途は不明', profile + readType + purposeGap);
       r.pro.push('関係しそうな記述：' + TG.Q(s)); r.facts.push(TG.NATURE_LABEL.dual + '：' + lbl);
+    } else if (TG.toolWordIn(row, pp)) {
+      /* つながりの記載はないが、摘要にプロフィールの「使うもの」と同じ品名がある（例：ネット通販の「外付けSSD」） */
+      var dualClue = '摘要の「' + TG.reasonExcerpt(TG.toolWordIn(row, pp)) + '」は、プロフィールの「使うもの」にもあります';
+      TG.set(r, 'ask', 'table', '摘要の品名がプロフィールの使うものにあります。今回の用途を確認', readType + '仕事にも私用にも使える種類です。' + dualClue + '。' + purposeGap);
+      r.pro.push(dualClue); r.facts.push(TG.NATURE_LABEL.dual + '：' + lbl);
     } else if (row.amount !== null && row.amount >= TG.LARGE_AMOUNT) {
       TG.set(r, 'ask', 'large', '金額が大きいため、念のため確認に回しました', readType + 'プロフィールに関係する記述はありませんが、金額が' + TG.yen(row.amount) + '円と大きく、仕分けを間違えたときの影響が大きいため、確認に回しました。');
       r.facts.push('プロフィールに関係する記述がない', '金額が大きい（' + TG.yen(row.amount) + '円）');
@@ -2963,6 +3155,14 @@ TG.decideTable = function (row, r, pp, desc) {
     return true;
   }
   /* 生活 */
+  /* 摘要に、プロフィールの「使うもの」と同じ品名があれば、私用候補にせず確かめる（例：ホームセンターの「肥料」） */
+  var toolWord = L.link === 'direct' ? null : TG.toolWordIn(row, pp);
+  if (toolWord) {
+    var toolClue = '摘要の「' + TG.reasonExcerpt(toolWord) + '」は、プロフィールの「使うもの」にもあります';
+    TG.set(r, 'ask', 'table', '摘要の品名がプロフィールの使うものにあります。今回の用途を確認', readType + 'ふだんは生活で使う種類ですが、' + toolClue + '。レシートや注文履歴で品名を確かめ、仕事用か自分用かを確認してください。');
+    r.pro.push(toolClue); r.con.push(TG.NATURE_LABEL.life + '：' + lbl);
+    return true;
+  }
   if (L.link === 'direct') {
     TG.set(r, 'ask', 'table', TG.isAns(s) ? '追加の質問で「' + s.ans + '」と回答。仕事の可能性もあります' : TG.QS(s) + 'があるため、仕事の可能性もあります', readType + 'ふだんは生活で使う種類ですが、プロフィールの' + TG.Q(s) + 'があるため、仕事の可能性もあります。確認をお願いします。');
     r.pro.push(TG.P(s)); r.con.push(TG.NATURE_LABEL.life + '：' + lbl);
@@ -3885,7 +4085,7 @@ TG.SAMPLE = {
         var notice = (sheet ? 'Excelのシート「' + sheet + '」から、' : '') + D.rows.length + '件を読み込み、仕分けました。' + (ruled ? '覚えた店から ' + ruled + '件を候補にしています。' : '');
         say(notice);
         if (sheet || ruled) toast(notice, true);
-        if (D.st.analysis.confidence !== 'high' || D.st.analysis.signNeedsReview) openImport(true);
+        if (D.st.analysis.confidence !== 'high' || D.st.analysis.signNeedsReview || D.st.analysis.signGuessed) openImport(true);
         else { var h = $('#view h1'); if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); } }
       }
       if (TG.practice && !force) endPractice();
@@ -4262,7 +4462,8 @@ TG.SAMPLE = {
     var recurringOnly = allSame.length > 0 && (r.recurring || []).length > 0 && allSame.every(function (j) { return r.recurring.indexOf(j) >= 0; });
     if (allSame.length) recall.push((recurringOnly ? '定期的な支払い（同じ店・同じ金額）：' : '摘要に共通する言葉がある明細：') + allSame.slice(0, 4).map(function (j) { var rw = D.rows[j], dj = S.dec[rw.key]; return dateLbl(rw) + ' ' + amountWithUnit(rw) + '（' + (dj ? TG.CAT[dj.final].final + 'で確定' : TG.CAT[D.res[j].cat].label) + '）'; }).join('、') + (allSame.length > 4 ? ' ほか' + (allSame.length - 4) + '件' : ''));
     r.notes.forEach(function (n) { if (n.kind !== 'format' && !(recurringOnly && n.kind === 'recurring')) recall.push(n.text); });
-    if (r.refOf !== undefined) { var o = D.rows[r.refOf], od = S.dec[o.key]; recall.push('返金の元：' + dateLbl(o) + '「' + o.raw.desc + '」' + amountWithUnit(o) + '（' + (od ? TG.CAT[od.final].final + 'で確定' : '未確認') + '）'); }
+    if (r.refOf !== undefined && r.refTwins) { var o0 = D.rows[r.refOf]; recall.push('返金の元の候補：' + dateLbl(o0) + '「' + o0.raw.desc + '」' + amountWithUnit(o0) + '。' + r.refTwins.map(function (j) { var tw = D.rows[j], td = S.dec[tw.key]; return '元明細の' + tw.line + '行目（' + (td ? TG.CAT[td.final].final + 'で確定' : '未確認') + '）'; }).join('、') + '。どれの返金かは明細からは分かりません'); }
+    else if (r.refOf !== undefined) { var o = D.rows[r.refOf], od = S.dec[o.key]; recall.push('返金の元：' + dateLbl(o) + '「' + o.raw.desc + '」' + amountWithUnit(o) + '（' + (od ? TG.CAT[od.final].final + 'で確定' : '未確認') + '）'); }
     var fmtNote = r.notes.filter(function (n) { return n.kind === 'format'; }).map(function (n) { return n.text; });
     var reading = TG.hasHalfKana(row.raw.desc) ? '<div class="rv-read">読み：' + esc(TG.readable(row.raw.desc)) + '</div>' : '';
     var list = function (a) { return a.length ? '<ul>' + a.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' : '<p class="none">特になし</p>'; };
@@ -4503,11 +4704,12 @@ TG.SAMPLE = {
     var notice = [];
     if (an.confidence !== 'high' && an.confidence !== 'user') notice.push('列の役割を中身から推定しました。日付・摘要・金額の列が合っているか確かめてください。');
     if (an.signNeedsReview) notice.push('支払いと入金の符号を決めきれませんでした。元の明細と見比べて、下の「金額の向き」を選んでください。');
+    else if (an.signGuessed) notice.push('金額の向きは、プラスとマイナスの行の数から推定したもので、確かではありません。元の明細と見比べて、下の「金額の向き」が合っているか確かめてください。');
     /* 先頭に、平易な要約（何列目を何として読んだか・何件を明細にしたか） */
     var summary = TG.describeReading(st, { excel: excel, includeSummary: !!S.ds.includeSummary });
     var body = '<div class="dlg-b"><div class="imp-sum" aria-labelledby="imp-sum-h"><p class="imp-h" id="imp-sum-h">次のように読みました</p><ul>' + summary.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>' +
       (auto && notice.length ? '<p class="imp-warn" role="status">' + esc(notice.join(' ')) + '</p>' : '') +
-      '<p class="imp-act">合っていれば「この読み取り方で仕分ける」を押してください。違うときは、下の「列の役割」で選び直します。</p></div>' +
+      '<p class="imp-act">合っていれば「この読み取り方で仕分ける」を押してください。違うときは、下の「列の役割」' + (auto && an.signGuessed ? 'や「金額の向き」' : '') + 'で選び直します。</p></div>' +
       '<h3 style="font-size:14px;margin:0 0 6px">列の役割</h3><p class="lane-d" style="margin:0 0 6px">「摘要」は、店名や内容（どこで何に使ったか）が書かれた列です。</p><div class="tbl-wrap" style="max-height:260px"><table class="map-tbl"><thead><tr><th>列</th><th>役割</th><th>中身の例</th></tr></thead><tbody>' + rowsHtml + '</tbody></table></div>' +
       modeOpt +
       (st.summary.length ? '<div class="opt-row"><label><input type="checkbox" id="imp-sum"' + (S.ds.includeSummary ? ' checked' : '') + '>「合計」など、集計の行と判断した ' + st.summary.length + '行も明細として含める</label></div>' : '') +
@@ -4573,7 +4775,7 @@ TG.SAMPLE = {
       '<tr><th>電車・バス・タクシー・交通系IC</th><td colspan="3">要判断。乗車・買い物・チャージごとに用途を確認します。</td></tr>' +
       '<tr><th>生活<small>食料品・ドラッグストア・映画・美容・ジム・飲食 など</small></th><td>' + c('ask') + '</td><td>' + c('pvt') + '</td><td>' + c('pvt') + '</td></tr>' +
       '<tr><th>種類が分からない</th><td>' + c('ask') + '</td><td>' + c('ask') + '</td><td>' + c('ask') + '</td></tr></tbody></table>' +
-      '<p class="lane-d" style="margin:0 0 10px">例：「文章校正ツール」と書いた人の校正ツールの支払いは事業候補。「参考資料の書籍」と書いた人の書店の支払いは、私用の本もありうるので要判断。</p>' +
+      '<p class="lane-d" style="margin:0 0 10px">例：「文章校正ツール」と書いた人の校正ツールの支払いは事業候補。「参考資料の書籍」と書いた人の書店の支払いは、私用の本もありうるので要判断。摘要の言葉がプロフィールの「使うもの」と同じ品名の支払いは、生活の種類でも要判断にします。</p>' +
       '<h3 style="font-size:14px;margin:0">2. 判定表より先に見ること（上から順に）</h3><ol class="ol">' +
       '<li>日付・金額を読み取れない明細、摘要が空欄の明細は要判断にします。</li>' +
       '<li>覚えた店（前の明細で確定した店）：前の明細で同じ店を確定していれば、その区分の候補にします。事業と私用の記録が両方ある店は要判断です。交通の明細と、本・通販・家電・通信のようにどちらにも使う種類の店では候補にせず、前回の確定とメモを手がかりとして出します。</li>' +
