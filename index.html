@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- 外部への通信をブラウザの設定で止める（明細もプロフィールも、この端末の外へ出ない）。スクリプトはこのファイルに埋め込んだもの（ハッシュが一致するもの）だけを動かす -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-ZwtSli89MqtsS4W8SNIFPdONKLYFMWrxtZGzV/3wUPk='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lxtSiwajMXf4cvAsNzSWUi8Q2ZgLvoOGZjdh6uB/qMc='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light">
 <meta name="description" content="副業の内容を手がかりに、カード・銀行の明細を「事業候補・私用候補・要判断」に仕分け、本人が確定してCSVに書き出す整理ツール。データはこの端末の外へ送りません。">
@@ -426,6 +426,7 @@ dialog.dlg::backdrop { background: rgba(20, 22, 26, .45); }
 .tag.warn { background: #FDECEC; color: #8C1D18; }
 .rv-why { margin: 12px 0; }
 .rv-why h3, .rv-sec h3 { font-size: 13px; margin: 0 0 4px; color: var(--ink-2); }
+.rv-mark-help { margin-left: 6px; font-size: 12px; color: var(--ink-2); }
 .rv-why p { margin: 0; font-size: 14.5px; }
 .ride-pair { display: grid; justify-items: start; gap: 6px; margin: 10px 0; padding: 10px 12px; border-left: 3px solid var(--ask-ink); background: var(--ask-bg); font-size: 14px; }
 .rv-evidence { margin: 0 0 12px; }
@@ -4109,6 +4110,18 @@ TG.SAMPLE = {
   function dateFull(row) { return row.date ? row.date.y + '年' + row.date.m + '月' + row.date.d + '日（' + row.date.wd + '）' : '日付を読み取れません（元の値：' + esc(row.raw.date || '空欄') + '）'; }
   function amt(row) { if (row.dir === 'carry') return '入出金なし'; if(row.currency) return esc(row.raw.amount)+' '+esc(row.currency); return row.amount === null || row.amount === undefined ? '金額不明' : TG.yen(row.amount); }
   function amountWithUnit(row) { return amt(row)+(row.amount==null || row.currency?'':'円'); }
+  function carryBalance(row) {
+    var balance = TG.parseAmount(row.cells[D.st.analysis.roles.balance]);
+    return balance && balance.ok && Number.isFinite(balance.value)
+      ? '明細の残高 ' + TG.yen(balance.value) + (row.currency ? ' ' + row.currency : '円')
+      : '';
+  }
+  function profileRelationHint(r) {
+    if (r.rule !== 'table' || !r.linkSig) return '';
+    if (r.link === 'direct' && r.evidence === '本人の言葉と一致') return 'プロフィールに書かれた用途に、明細の種類が当てはまります。';
+    if (r.link === 'related' && r.evidence === '種類から推定') return '関連する記載があります。今回の用途は未確認です。';
+    return '';
+  }
   function rowNotesHtml(row) {
     var notes = TG.purchaseNotes(row).map(TG.reasonExcerpt).join(' ／ ');
     if (!notes) return '';
@@ -4444,7 +4457,7 @@ TG.SAMPLE = {
     return { in: '入金', out: '支払い', unknown: '向き未確認', carry: '繰越残高' }[row.dir] || '';
   }
   function rowFlowPrefix(row) {
-    var label = row.dir === 'out' ? '' : flowLabel(row);
+    var label = row.dir === 'out' || row.dir === 'carry' ? '' : flowLabel(row);
     return label ? '<small>' + label + ' </small>' : '';
   }
   function viewBoard() {
@@ -4751,11 +4764,14 @@ TG.SAMPLE = {
     if (!d && S.purchaseDetails[row.key]) notes += '<span class="note soft">記入の下書きあり</span>';
     var hit = TG.hl && (r.sigIds || []).indexOf(TG.hl) >= 0;
     var status = !d && heldTransit(row.key) && r.rule === 'transport' ? '記録待ち' : '未確認';
-    var label = dateFull(row) + '、' + (row.raw.desc || '摘要なし') + '、' + (row.dir === 'out' ? '' : flowLabel(row) + ' ') + amountWithUnit(row) + '、' + (sourceLine ? sourceLine + '、' : '') + TG.CAT[r.cat].label + '、' + r.evidence + '、' + r.short + '、' + (d ? decisionLabel(d) + 'で確定' : status);
+    var carry = row.dir === 'carry';
+    var showType = !carry || !TG.norm(row.raw.desc).includes(TG.norm(r.typeLabel));
+    var reason = carry ? '元の残高を確かめてください' : r.short;
+    var label = dateFull(row) + '、' + (row.raw.desc || '摘要なし') + '、' + (row.dir === 'out' || !showType ? '' : flowLabel(row) + ' ') + amountWithUnit(row) + '、' + (sourceLine ? sourceLine + '、' : '') + TG.CAT[r.cat].label + '、' + r.evidence + '、' + reason + '、' + (d ? decisionLabel(d) + 'で確定' : status);
     return '<button type="button" class="card' + (TG.moved && TG.moved[row.key] ? ' moved' : '') + (hit ? ' hit' : '') + '" data-act="open" data-key="' + row.key + '" data-state="' + (d ? 'done' : 'open') + '"' + (d ? ' data-final="' + d.final + '"' : '') + ' aria-label="' + esc(label) + '">' +
       '<span class="c1"><span class="cd num">' + dateLbl(row) + '</span><span class="cn">' + esc(row.raw.desc || '（摘要なし）') + '</span><span class="ca num">' + rowFlowPrefix(row) + amountWithUnit(row) + '</span></span>' +
-      '<span class="c2"><span class="reason-kind">' + esc(r.evidence) + '</span><span class="cw">' + esc(r.short) + '</span></span>' +
-      '<span class="c3"><span class="ct">' + esc(r.typeLabel) + '</span>' + notes + '<span class="st">' + finalLbl(d, r) + '</span></span></button>';
+      '<span class="c2"><span class="reason-kind">' + esc(r.evidence) + '</span><span class="cw">' + esc(reason) + '</span></span>' +
+      '<span class="c3">' + (showType ? '<span class="ct">' + esc(r.typeLabel) + '</span>' : '') + notes + '<span class="st">' + finalLbl(d, r) + '</span></span></button>';
   }
 
   /* ---------- 要判断の確認（1件ずつ）・明細の詳細 ---------- */
@@ -4879,9 +4895,13 @@ TG.SAMPLE = {
     var bizSub = row.dir === 'in' ? '副業に関係する入金' : '仕事で使った', pvtSub = row.dir === 'in' ? '副業に関係しない' : '仕事ではない';
     if (D.st.analysis.signBalance === 'mixed' || row.dir === 'unknown' || row.dir === 'carry') { bizSub = '副業に関係する'; pvtSub = '副業に関係しない'; }
     var memoField = '<label class="memo"><span>' + (targeted ? 'この行の照合メモ（任意・CSVに保存）' : 'メモ（任意。CSVの理由に残ります）') + '</span><input type="text" id="rv-memo" maxlength="200" value="' + esc(d ? d.memo : ((S.purchaseDetails[key] || {}).memoDraft || (heldTransit(key) ? S.ds.transitHeld[key] : ''))) + '" placeholder="' + (targeted ? '利用番号・乗車時刻・照合した用途' : row.dir === 'in' ? '入金の心当たりや照合した記録' : row.dir === 'out' ? '何に使ったか、何を見て確かめたか' : '元の明細で確かめた内容') + '"></label>';
+    var shownBalance = row.dir === 'carry' ? carryBalance(row) : '';
+    var relationHint = profileRelationHint(r);
     var body = '<div class="dlg-b">' + undoDetail +
       '<div class="rv-item"><div class="rv-date">' + dateFull(row) + '</div><div class="rv-desc" tabindex="-1">' + esc(row.raw.desc || '（摘要なし）') + '</div>' + reading +
-      '<div class="rv-amt num">' + amountWithUnit(row) + '<small>' + inOut + (fmtNote.length ? '（元の表記：' + esc(row.raw.amount) + '）' : '') + '</small></div>' +
+      '<div class="rv-amt num">' + amountWithUnit(row) + (row.dir === 'carry'
+        ? (shownBalance ? '<small class="rv-carry-balance">' + esc(shownBalance) + '</small>' : '')
+        : '<small>' + inOut + (fmtNote.length ? '（元の表記：' + esc(row.raw.amount) + '）' : '') + '</small>') + '</div>' +
       '<div class="rv-tags"><span class="tag">' + esc(r.typeLabel) + '</span>' + r.notes.filter(function (n) { return n.short; }).map(function (n) {
         var label = n.short;
         if (n.kind === 'dup' && r.transport) {
@@ -4889,7 +4909,8 @@ TG.SAMPLE = {
         }
         return '<span class="tag' + ((n.kind === 'dup' || n.kind === 'parse') ? ' warn' : '') + '">' + esc(label) + '</span>';
       }).join('') + '</div></div>' +
-      rowNotesHtml(row) + '<div class="rv-why"><h3>なぜ「' + TG.CAT[r.cat].label + '」？</h3><span class="reason-kind">' + esc(r.evidence) + '</span><p>' + esc(r.long) + '</p></div>' +
+      rowNotesHtml(row) + '<div class="rv-why"><h3>なぜ「' + TG.CAT[r.cat].label + '」？</h3><span class="reason-kind">' + esc(r.evidence) + '</span>' +
+      (relationHint ? '<span class="rv-mark-help">' + esc(relationHint) + '</span>' : '') + '<p>' + esc(r.long) + '</p></div>' +
       (targeted && mate && heldTransit(mate.key) ? '<p class="ride-pair">今回は元明細' + row.line + '行目だけを確認します。' + mate.line + '行目は記録待ちに残ります。</p>' : '') +
       (pairAction ? '<div class="ride-pair"><b>どちらの乗車か区別できないとき</b><button type="button" class="btn sm" data-act="rv-hold-pair">元明細' + TG.lineList(r.dupLines) + 'だけ保留する</button></div>' : '') +
       /* 天秤（事業寄り・私用寄りの手がかり）は最初から開いておく */
