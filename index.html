@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- 外部への通信をブラウザの設定で止める（明細もプロフィールも、この端末の外へ出ない）。スクリプトはこのファイルに埋め込んだもの（ハッシュが一致するもの）だけを動かす -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lxtSiwajMXf4cvAsNzSWUi8Q2ZgLvoOGZjdh6uB/qMc='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Lt6y6Mwdqa8Epc8O2aw5d7sRTc/UWqoykTBrCLZ3Lec='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light">
 <meta name="description" content="副業の内容を手がかりに、カード・銀行の明細を「事業候補・私用候補・要判断」に仕分け、本人が確定してCSVに書き出す整理ツール。データはこの端末の外へ送りません。">
@@ -3300,7 +3300,7 @@ TG.decide = function (row, r, pp, ctx, rows, res, second) {
     var sig = TG.linkOf(pp, t.id).sig;
     var reason = guide[1];
     if (r.transport === 'ride') {
-      reason = r.dup ? (row.excelLine ? '行番号は元のExcelシートの位置です。' : '行番号はCSV内の位置です。') + '履歴の並び順だけでは、どちらの乗車か分かりません。元明細の' + row.line +
+      reason = r.dup ? (row.excelLine ? '行番号は元のExcelシートの位置です。' : '元明細の行番号は、CSVを表として開いたときの行です。セル内の改行は数えません。') + '履歴の並び順だけでは、どちらの乗車か分かりません。元明細の' + row.line +
         '行目に対応する利用番号や利用詳細を確かめ、時刻・区間を予定表と照合してください。' :
         '運賃からは移動の目的が分かりません。' + reason;
     }
@@ -5636,7 +5636,7 @@ TG.SAMPLE = {
       '<div class="ex-keep"><h2>次の明細や、別のパソコンで続けるとき</h2><p>作業の続き（今の明細の確定・メモ）は、このブラウザにだけ保存されています。プロフィール・追加の質問の答え・覚えた店は、引き継ぎファイルに保存しておくと、来年の明細や別のパソコンでも使えます。</p>' +
       '<button type="button" class="btn sm" data-act="backup-save">' + IC.dl + 'プロフィールと覚えた店を保存</button> <button class="btn sm" data-act="work-save">今の明細・メモを含む作業ファイルを保存</button></div>' +
       '<p class="lane-d" style="margin:12px 0 0">' + esc(TG.DISCLAIMER) + '</p></aside>' +
-      '<div class="ex-preview"><p class="hint">元明細の行番号は、元ファイルの前置き・見出し・空行も含めて数えます。</p>' + history + exFindHtml() + checks + '<h2 style="font-size:15px;margin:16px 0 6px">書き出す内容（先頭12行）</h2>' + pv + '</div></div></section>';
+      '<div class="ex-preview"><p class="hint">元明細の行番号は、元ファイルの前置き・見出し・空行も含めて数えます。セル内の改行は数えません。</p>' + history + exFindHtml() + checks + '<h2 style="font-size:15px;margin:16px 0 6px">書き出す内容（先頭12行）</h2>' + pv + '</div></div></section>';
   }
   function download() {
     var csv = TG.buildCsv(D.rows, D.res, S.dec, { bom: S.bom });
