@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!-- 外部への通信をブラウザの設定で止める（明細もプロフィールも、この端末の外へ出ない）。スクリプトはこのファイルに埋め込んだもの（ハッシュが一致するもの）だけを動かす -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Lt6y6Mwdqa8Epc8O2aw5d7sRTc/UWqoykTBrCLZ3Lec='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-9CzUu7eTzPJSbqCBs0pHlOvs1ouHXlmNbDCFRiPzLpE='; style-src 'unsafe-inline'; img-src data: blob:; font-src 'none'; connect-src 'none'; media-src 'none'; object-src 'none'; frame-src 'none'; worker-src 'none'; manifest-src 'none'; form-action 'none'; base-uri 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="light">
 <meta name="description" content="副業の内容を手がかりに、カード・銀行の明細を「事業候補・私用候補・要判断」に仕分け、本人が確定してCSVに書き出す整理ツール。データはこの端末の外へ送りません。">
@@ -269,6 +269,7 @@ main { max-width: 1240px; margin: 0 auto; padding: 18px 20px 60px; }
 .rule-tbl thead th { background: #F4F2EC; }
 .rule-tbl td .cat { font-size: 12px; }
 .rule-tbl small { display: block; color: var(--ink-2); font-size: 11.5px; margin-top: 2px; }
+.rule-list { display: none; }
 .ol { padding-left: 1.3em; margin: 4px 0 10px; font-size: 13.5px; }
 .ol li { margin: 3px 0; }
 
@@ -597,6 +598,17 @@ footer.ft { max-width: 1240px; margin: 0 auto; padding: 18px 20px 40px; color: v
   .intro-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 560px) {
+  .rule-tbl { display: none; }
+  .rule-list { display: block; margin: 6px 0 12px; font-size: 14px; }
+  .rule-list section { padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .rule-list section:first-child { border-top: 1px solid var(--line); }
+  .rule-list h4 { margin: 0; font-size: 14px; line-height: 1.5; }
+  .rule-list p { margin: 4px 0 0; }
+  .rule-list .rule-examples, .rule-list .rule-note { color: var(--ink-2); font-size: 12.5px; }
+  .rule-list dl { margin: 6px 0 0; }
+  .rule-list dl > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 3px 0; }
+  .rule-list dt { color: var(--ink-2); }
+  .rule-list dd { margin: 0; }
   body { font-size: 14.5px; }
   .hd-in { padding: 10px 14px; }
   .notice-in, .steps, main, footer.ft { padding-left: 14px; padding-right: 14px; }
@@ -5202,15 +5214,37 @@ TG.SAMPLE = {
 
   /* ---------- 仕分けの決まり（判定表） ---------- */
   function openHow() {
-    var c = function (k) { return catChip(k); };
+    var profiles = ['直接の記述がある', '関係しうる記述がある', '記述がない'];
+    var rules = [
+      { title: '仕事向け', examples: 'AIツール・校正ツール・素材・サーバー・ドメイン・コワーキング など', outcomes: ['biz', 'ask', 'ask'] },
+      { title: 'どちらにも使う', examples: '本・通信・家電・郵送・通販・家賃・電気代 など',
+        outcomes: ['ask', 'ask', 'ask'], note: '追加の質問で「使わない」と答えると私用候補' },
+      { title: '電車・バス・タクシー・交通系IC', detail: '要判断。乗車・買い物・チャージごとに用途を確認します。' },
+      { title: '生活', examples: '食料品・ドラッグストア・映画・美容・ジム・飲食 など', outcomes: ['ask', 'pvt', 'pvt'] },
+      { title: '種類が分からない', outcomes: ['ask', 'ask', 'ask'] }
+    ];
+    var table = '<table class="rule-tbl"><thead><tr><th scope="col">明細の種類 ＼ プロフィール</th>' +
+      profiles.map(function (label) { return '<th scope="col">' + label + '</th>'; }).join('') +
+      '</tr></thead><tbody>' + rules.map(function (rule) {
+        var title = rule.title + (rule.examples ? '<small>' + rule.examples + '</small>' : '');
+        var cells = rule.detail ? '<td colspan="3">' + rule.detail + '</td>' : rule.outcomes.map(function (key, i) {
+          var footnote = rule.note && i === profiles.length - 1 ? '<small>' + rule.note + '</small>' : '';
+          return '<td>' + catChip(key) + footnote + '</td>';
+        }).join('');
+        return '<tr><th scope="row">' + title + '</th>' + cells + '</tr>';
+      }).join('') + '</tbody></table>';
+    var list = '<div class="rule-list">' + rules.map(function (rule) {
+      var explanation = rule.examples ? '<p class="rule-examples">' + rule.examples + '</p>' : '';
+      var outcomes = rule.detail ? '<p>' + rule.detail + '</p>' :
+        '<dl>' + rule.outcomes.map(function (key, i) {
+          return '<div><dt>' + profiles[i] + '</dt><dd>' + catChip(key) + '</dd></div>';
+        }).join('') + '</dl>';
+      var note = rule.note ? '<p class="rule-note">' + rule.note + '</p>' : '';
+      return '<section><h4>' + rule.title + '</h4>' + explanation + outcomes + note + '</section>';
+    }).join('') + '</div>';
     var body = '<div class="dlg-b"><p class="lead" style="margin-top:0">ツールは区分を決めません。「明細の店の種類」と「プロフィールとのつながり」から、事業候補・要判断・私用候補に分けて、理由を付けるだけです。最後は必ずあなたが確定します。</p>' +
       '<h3 style="font-size:14px;margin:0">1. 判定表</h3>' +
-      '<table class="rule-tbl"><thead><tr><th>明細の種類 ＼ プロフィール</th><th>直接の記述がある</th><th>関係しうる記述がある</th><th>記述がない</th></tr></thead><tbody>' +
-      '<tr><th>仕事向け<small>AIツール・校正ツール・素材・サーバー・ドメイン・コワーキング など</small></th><td>' + c('biz') + '</td><td>' + c('ask') + '</td><td>' + c('ask') + '</td></tr>' +
-      '<tr><th>どちらにも使う<small>本・通信・家電・郵送・通販・家賃・電気代 など</small></th><td>' + c('ask') + '</td><td>' + c('ask') + '</td><td>' + c('ask') + '<small>追加の質問で「使わない」と答えると私用候補</small></td></tr>' +
-      '<tr><th>電車・バス・タクシー・交通系IC</th><td colspan="3">要判断。乗車・買い物・チャージごとに用途を確認します。</td></tr>' +
-      '<tr><th>生活<small>食料品・ドラッグストア・映画・美容・ジム・飲食 など</small></th><td>' + c('ask') + '</td><td>' + c('pvt') + '</td><td>' + c('pvt') + '</td></tr>' +
-      '<tr><th>種類が分からない</th><td>' + c('ask') + '</td><td>' + c('ask') + '</td><td>' + c('ask') + '</td></tr></tbody></table>' +
+      table + list +
       '<p class="lane-d" style="margin:0 0 10px">例：「文章校正ツール」と書いた人の校正ツールの支払いは事業候補。「参考資料の書籍」と書いた人の書店の支払いは、私用の本もありうるので要判断。摘要の言葉がプロフィールの「使うもの」と同じ品名の支払いは、生活の種類でも要判断にします。</p>' +
       '<h3 style="font-size:14px;margin:0">2. 判定表より先に見ること（上から順に）</h3><ol class="ol">' +
       '<li>日付・金額を読み取れない明細、摘要が空欄の明細は要判断にします。</li>' +
